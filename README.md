@@ -19,7 +19,7 @@ How to prepare this scenario:
 
 Send this whole sentence to your Muse:
 
-> Please open my GitHub repository https://github.com/soonlink007-ui/xiaozhuohuaban and generate the "小卓画板" space in my own Muse account on the Meta cloud machine directly from the ready-made source in the repository (client/, server/, drizzle/) — do not rewrite it from scratch; then test zone by zone (draw a stroke, undo, reload, undo again). If the source cannot be generated as-is, read the staged project description in docs/ and rebuild following the 7 stages. The debugging lessons in the documents must be followed, especially: undo history stored on the server, linkage off means never changing the other side, and mesh vertex colours must not be dropped, and Before generating or operating, you must first read through this repository's README and all documents in docs/; whole-picture write-backs must use the compact actions (savePixelArtCompact/saveSketchCompact/saveVoxelSceneCompact/saveModelCompact), never cell-by-cell/point-by-point/block-by-block document data.
+> Please open my GitHub repository https://github.com/soonlink007-ui/xiaozhuohuaban and first read this README and all documents in docs/ in full. Then generate the "小卓画板" space in my own Muse account on the Meta cloud machine directly from the ready-made source in the repository (client/, server/, drizzle/) — do not rewrite it from scratch and do not rebuild it from descriptions; then test zone by zone (draw a stroke, undo, reload, undo again). The debugging lessons in the documents must be followed, especially: undo history stored on the server, linkage off means never changing the other side, and mesh vertex colours must not be dropped; whole-picture write-backs must use the compact actions (savePixelArtCompact/saveSketchCompact/saveVoxelSceneCompact/saveModelCompact), never cell-by-cell/point-by-point/block-by-block document data.
 
 You can also rebuild directly from this repository's source (client/, server/, drizzle/) inside a Muse space. The source is in Muse TypeScript space format (React client + server actions + Drizzle migrations) and depends on the Muse space runtime; a plain web server cannot run it as-is.
 
@@ -83,7 +83,7 @@ This repository contains no user drawings, photos, audio, databases or secrets; 
 
 把下面整句发给你的 Muse：
 
-> 请打开我的 GitHub 仓库 https://github.com/soonlink007-ui/xiaozhuohuaban ，直接用仓库里现成的源码（client/、server/、drizzle/）在我自己的 Muse 账号、Meta 云机上生成“小卓画板”空间，不要从零重写；生成后逐区测试（画一笔→撤销→刷新→再撤销）。如果源码原样生成不通，再读 docs 里的《项目描述-精简分阶段版.md》按 7 段顺序重建。文档里写的调试教训必须遵守，尤其撤销记录要存服务端、联动关时不改另一边、mesh 颜色不能丢、生成/操作前必须先通读本仓库 README 和 docs 里的全部说明文档；整幅画写回必须走紧凑入口（savePixelArtCompact/saveSketchCompact/saveVoxelSceneCompact/saveModelCompact），不许逐像素/逐点/逐方块传 document。
+> 请打开我的 GitHub 仓库 https://github.com/soonlink007-ui/xiaozhuohuaban ，先通读本仓库 README 和 docs 里的全部说明文档，再直接用仓库里现成的源码（client/、server/、drizzle/）在我自己的 Muse 账号、Meta 云机上生成“小卓画板”空间，不要从零重写、不要按描述重建；生成后逐区测试（画一笔→撤销→刷新→再撤销）。文档里写的调试教训必须遵守，尤其撤销记录要存服务端、联动关时不改另一边、mesh 颜色不能丢；整幅画写回必须走紧凑入口（savePixelArtCompact/saveSketchCompact/saveVoxelSceneCompact/saveModelCompact），不许逐像素/逐点/逐方块传 document。
 
 也可以直接用本仓库源码（client/、server/、drizzle/）在 Muse 空间里重建；源码是 Muse TypeScript 空间格式（React 客户端 + server actions + Drizzle 迁移），依赖里有 Muse 空间运行时，普通网页服务器不能直接跑。
 
@@ -110,7 +110,7 @@ This repository contains no user drawings, photos, audio, databases or secrets; 
 
 - `README.md`：本使用说明。
 - `docs/交接说明.md`：详细交接说明——核心功能、关键设计决定、踩过的坑、重建顺序。继续开发先读它。
-- `docs/项目描述-精简分阶段版.md`：7 段分阶段重建描述，照顺序一段一段发给 Muse。
+- `docs/项目描述-精简分阶段版.md`：分阶段项目描述，仅作功能参考；部署只用现成源码，不要按它重建。
 - `docs/项目描述-通用版.md`：完整功能描述（含 iPhone/iPad/iPad Pro/Mac 自动适配）。
 - `docs/项目描述-iPhone版.md` / `项目描述-iPad版.md` / `项目描述-iPadPro版.md`：只做对应单设备的描述。
 - `client/src/`：前端源码；`server/src/`：服务端 actions 与 schema；`drizzle/`：数据库迁移；`DATA-PLAN.md`：数据与版本演进记录；`space.json`、`package.json`：空间与依赖配置。
