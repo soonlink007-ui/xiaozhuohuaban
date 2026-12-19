@@ -1,0 +1,8 @@
+{
+  "description": "A touch drawing board with sketch, pixel art, lightweight 3D and AI images, autosaved while chatting.",
+  "entry": "client/dist/index.html",
+  "name": "小卓画板",
+  "platformVersion": 33,
+  "runtime": "typescript",
+  "slug": "tu-hua-ban"
+}

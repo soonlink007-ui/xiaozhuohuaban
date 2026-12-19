@@ -1,0 +1,43 @@
+{
+  "dependencies": {
+    "@hatch/space-sdk": "file:/opt/hatch/skills/spaces/ts-runtime/dist/space-sdk.tgz",
+    "@jaames/iro": "file:/home/hatch/workspace/space-deps/tu-hua-ban/15b8b953855d930e94b05f91de83253ce36a92f503324c3387e997ef5f2042c0c5b77fb5af58ef1acadf09b79d997000cb45ac8c31ceade7cad0190393df5342.tgz",
+    "@tanstack/react-query": "5.100.10",
+    "@types/three": "file:/home/hatch/workspace/space-deps/tu-hua-ban/bfebca35aad4b64e27d90459e3e08de7280c3340115235e321097447fba73147e64ad15e56a19b82a6ab6eba681935d1668ba5487d7a78fad5255c4f2446cc50.tgz",
+    "drizzle-orm": "0.45.2",
+    "react": "19.2.5",
+    "react-dom": "19.2.5",
+    "recharts": "2.15.3",
+    "three": "file:/home/hatch/workspace/space-deps/tu-hua-ban/422bbb47e0a687c0acb59b18d6e24e4969d595fa3b66d34b57b985f0996d9372c1dc0b43bbd71166572744a90093c638cfa28ac37e73ed8ed4addee3598f1eb4.tgz",
+    "wavesurfer.js": "file:/home/hatch/workspace/space-deps/tu-hua-ban/8a8386f5c86e027d1b17635860a919b5ac637102bf845b242e0f1588b61b2478563e4d4de705adbaa561a9e8766564f648adedd04f14903ee52c32ee65041a48.tgz",
+    "zod": "4.4.3"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.2",
+    "@types/react": "19.2.14",
+    "@types/react-dom": "19.2.3",
+    "tailwindcss": "4.1.13",
+    "tailwindcss-safe-area": "1.3.0",
+    "typescript": "5.6.3"
+  },
+  "name": "hatch-ts-space-tu-hua-ban",
+  "overrides": {
+    "@dimforge/rapier3d-compat": "file:/home/hatch/workspace/space-deps/tu-hua-ban/b9e90819eb72c08828a5f0fdee80cbe4f7de7b3905a4d87097395a11834e03437a82176c3af87f1d88d231e9394363b53d8bd148315ca85549978af8641c0ea3.tgz",
+    "@irojs/iro-core": "file:/home/hatch/workspace/space-deps/tu-hua-ban/a763afb014929a276c0ec4d29080fa8c4c970c5ee5732c4fae4877a81cdab01645a6391877a919df23166a2dcc940690dc5ee58bf12deeb489555d3d1697a2f8.tgz",
+    "@tweenjs/tween.js": "file:/home/hatch/workspace/space-deps/tu-hua-ban/bc99afbf017162e1a71766b146d3d8a1c6a0e8295b6f9612ee42cbf923bf4de545cc7a83216acd298b5cb0f3226e30f1f4ef9bbbea6c032f4d29f5a495ab2c50.tgz",
+    "@types/stats.js": "file:/home/hatch/workspace/space-deps/tu-hua-ban/8c806f5964a10af941a8134866dd0a02c856a6f4a3864c2412ee1951c012a00be19ab800508dadd5d5eb8d22f8c5754b0781739cfac8b17de7297165fc3b78bc.tgz",
+    "@types/webxr": "file:/home/hatch/workspace/space-deps/tu-hua-ban/87c7e011dfc3a684bd081ae31105d1f9d203adaa290047eee30615358dad10fc24eb4b2d3d686f64c7f8168a3915a92e43b1c56686bc59c79a5857abbcad8ebe.tgz",
+    "fflate": "file:/home/hatch/workspace/space-deps/tu-hua-ban/df5ccb8ce79426ab0fbc56de1f8d87b496d6b03d72ba8aa6c7caa406bdf8ac2ec56d66cdf11f30745c9da172dc4f6cccf8b8ce757671510e9eee572e6f9beea1.tgz",
+    "meshoptimizer": "file:/home/hatch/workspace/space-deps/tu-hua-ban/a1114d58944303f593ad58fb356bea6b91ea135b7d3180e3d956968ab402cc20ab01dd861eba91fec41ecc2c625804cf36529371168f4473c9c084683c1029e6.tgz",
+    "preact": "file:/home/hatch/workspace/space-deps/tu-hua-ban/7a3d9a559faf67c58eeedbe541644cf4deb70342b317dab899625f0d41e061a2287d663d86eef841d9d0ae3a0f326662dbf9d9e603746c9090178f7142ac74f5.tgz"
+  },
+  "packageManager": "bun@1.3.10",
+  "private": true,
+  "scripts": {
+    "build": "bun run build:server && bun run build:client",
+    "build:client": "bun ./client/build.mjs",
+    "build:server": "cd server && bun build ./src/actions.ts --target=bun --outfile=./dist/actions.js",
+    "typecheck": "bun x tsc --noEmit -p client/tsconfig.json && bun x tsc --noEmit -p server/tsconfig.json"
+  },
+  "type": "module"
+}
