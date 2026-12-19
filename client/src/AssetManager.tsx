@@ -801,7 +801,7 @@ export function AssetManager(p: {
         <p className="truncate text-sm font-bold">{d.favorite ? "★ " : ""}{d.title}</p>
         <p className="truncate text-[11px] text-[var(--dim)]">
           {workLabel(d)} · {formatBytes(bytesOf(d.id))} · {when(d.updated_at)}
-          {d.is_draft ? " · 草稿" : ""}{d.origin === "sunny" ? " · Muse" : ""}
+          {d.is_draft ? " · 草稿" : ""}{d.origin === "sunny" ? " · Sunny" : ""}
         </p>
         {(searching || here.kind === "all") && (
           <p className="truncate text-[11px] text-[var(--dim)]">{folderPathNames(d).join(" / ")}</p>
@@ -829,7 +829,7 @@ export function AssetManager(p: {
         <p className="truncate text-sm font-bold leading-5">{d.favorite ? "★ " : ""}{d.title}</p>
         <p className="truncate text-[11px] leading-4 text-[var(--dim)]">
           {workLabel(d)} · {formatBytes(bytesOf(d.id))} · {when(d.updated_at)}
-          {d.is_draft ? " · 草稿" : ""}{d.origin === "sunny" ? " · Muse" : ""}
+          {d.is_draft ? " · 草稿" : ""}{d.origin === "sunny" ? " · Sunny" : ""}
           {d.tags.length > 0 ? ` · ${d.tags.join(" ")}` : ""}
         </p>
         {(where || retention) && (
@@ -908,7 +908,7 @@ export function AssetManager(p: {
           <span className="block truncate text-sm font-bold leading-5">{d.favorite ? "★ " : ""}{d.title}</span>
           <span className="block truncate text-[11px] leading-4 text-[var(--dim)]">
             {workLabel(d)} · {formatBytes(bytesOf(d.id))} · {when(d.updated_at)}
-            {d.is_draft ? " · 草稿" : ""}{d.origin === "sunny" ? " · Muse" : ""}
+            {d.is_draft ? " · 草稿" : ""}{d.origin === "sunny" ? " · Sunny" : ""}
             {d.tags.length > 0 ? ` · ${d.tags.join(" ")}` : ""}
           </span>
           {retention && (

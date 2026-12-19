@@ -280,7 +280,7 @@ export function PhotoBoard({ onTrace, onEditInSketch, sketchLayers, photoLinkLay
     chainRef.current = chainRef.current.then(async () => {
       try {
         const r = await api.autosavePhoto({ id, document: JSON.stringify(full), imageBase64: enc.imageBase64, mimeType: enc.mimeType, commit: commitEdit });
-        knownRef.current = `${id}:${r.saved_at}`; setHist(r.history); noteLink(r.link); setMsg("已自动保存，Muse 能看到最新样子");
+        knownRef.current = `${id}:${r.saved_at}`; setHist(r.history); noteLink(r.link); setMsg("已自动保存，Sunny 能看到最新样子");
       } catch { setErr("自动保存没成功，照片还在屏幕上，再改一下或重新打开会再试。"); }
     });
   };
@@ -320,9 +320,9 @@ export function PhotoBoard({ onTrace, onEditInSketch, sketchLayers, photoLinkLay
       const saved = await api.uploadPhoto({ title: fromCamera ? shotTitle() : (file.name.replace(/\.[^.]+$/, "") || "我的照片").slice(0, 80), document: JSON.stringify(d), imageBase64: enc.imageBase64, mimeType: enc.mimeType });
       noteLink(saved.link); knownRef.current = ""; scrollTopForRef.current = saved.photo.id; scrollRef.current?.scrollTo({ top: 0 });
       await qc.invalidateQueries({ queryKey: ["photo"] }); void qc.invalidateQueries({ queryKey: ["drawings"] });
-      setMsg(fromCamera ? "拍好了，先放在临时文件夹（7 天后删除，想长留就收藏或移到项目文件夹），已进照片区：不满意点照片下面的删除键，先删进临时文件夹这个垃圾桶、还能找回；也可以直接用下面的工具编辑，或直接跟 Muse 说想怎么改"
-        : ext === "GIF" ? "GIF 已转成静图（取第一帧）。直接跟 Muse 说想怎么改就行"
-        : `${ext} 已上传${enc.stored !== ext ? `，转成 ${enc.stored} 保存` : ""}。直接跟 Muse 说想怎么改就行`);
+      setMsg(fromCamera ? "拍好了，先放在临时文件夹（7 天后删除，想长留就收藏或移到项目文件夹），已进照片区：不满意点照片下面的删除键，先删进临时文件夹这个垃圾桶、还能找回；也可以直接用下面的工具编辑，或直接跟 Sunny 说想怎么改"
+        : ext === "GIF" ? "GIF 已转成静图（取第一帧）。直接跟 Sunny 说想怎么改就行"
+        : `${ext} 已上传${enc.stored !== ext ? `，转成 ${enc.stored} 保存` : ""}。直接跟 Sunny 说想怎么改就行`);
     } catch (e) { setErr(e instanceof Error ? e.message : "照片没传上来，请再试一次。"); }
     finally { setBusy(""); }
   };
@@ -365,7 +365,7 @@ export function PhotoBoard({ onTrace, onEditInSketch, sketchLayers, photoLinkLay
       const saved = await api.uploadPhoto({ title: shotTitle(), document: JSON.stringify(d), imageBase64: enc.imageBase64, mimeType: enc.mimeType });
       noteLink(saved.link); knownRef.current = ""; scrollTopForRef.current = saved.photo.id; stopCamera(); scrollRef.current?.scrollTo({ top: 0 });
       await qc.invalidateQueries({ queryKey: ["photo"] }); void qc.invalidateQueries({ queryKey: ["drawings"] });
-      setMsg("拍好了，先放在临时文件夹（7 天后删除，想长留就收藏或移到项目文件夹），已进照片区：不满意点照片下面的删除键，先删进临时文件夹这个垃圾桶、还能找回；也可以直接用下面的工具编辑，或直接跟 Muse 说想怎么改");
+      setMsg("拍好了，先放在临时文件夹（7 天后删除，想长留就收藏或移到项目文件夹），已进照片区：不满意点照片下面的删除键，先删进临时文件夹这个垃圾桶、还能找回；也可以直接用下面的工具编辑，或直接跟 Sunny 说想怎么改");
     } catch { setErr("这张没存上，摄像头还开着，再拍一次。"); }
     finally { setBusy(""); }
   };
@@ -575,7 +575,7 @@ export function PhotoBoard({ onTrace, onEditInSketch, sketchLayers, photoLinkLay
             </div>
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <p className="min-w-0 flex-1 text-sm font-bold">{current.favorite ? "★ " : ""}{current.title}
-                <span className="ml-2 font-semibold text-[var(--dim)]">{base.width}×{base.height}{doc.originalFormat ? ` · 原图 ${doc.originalFormat}` : ""}{current.origin === "sunny" ? " · Muse 改后版" : ""}</span></p>
+                <span className="ml-2 font-semibold text-[var(--dim)]">{base.width}×{base.height}{doc.originalFormat ? ` · 原图 ${doc.originalFormat}` : ""}{current.origin === "sunny" ? " · Sunny 改后版" : ""}</span></p>
               <DeleteButton key={current.id} label={`删除这张照片${current.favorite ? "（已收藏）" : ""}`}
                 onDelete={deleteCurrent} />
             </div>

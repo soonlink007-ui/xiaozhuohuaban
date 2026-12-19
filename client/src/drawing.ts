@@ -20,9 +20,9 @@ export interface Pt {
 /** `seq` is the cross-layer order strokes were laid down in, stamped by
  *  the board as each shape lands. It is what lets 撤销 take the real last
  *  stroke back even on a drawing with no saved history (drawn before
- *  v1.7, or written back by Muse). Older shapes simply have none. */
+ *  v1.7, or written back by Sunny). Older shapes simply have none. */
 export type Shape = (
-  | { t: "pen" | "eraser"; color: string; w: number; pts: Pt[] }
+  | { t: "pen" | "eraser"; color: string; w: number; pts: Pt[]; fill?: boolean }
   | { t: "line" | "rect" | "ellipse" | "arrow"; color: string; w: number; fill?: boolean; a: Pt; b: Pt }
   | { t: "curve"; color: string; w: number; a: Pt; c: Pt; b: Pt }
   | { t: "text"; color: string; size: number; at: Pt; text: string }
@@ -81,7 +81,7 @@ export type PixelFrame = { id: string; layers: PixelLayer[] };
 export type PixelDoc = {
   kind: "pixel";
   size: number;
-  /** Current frame, visible layers composited — what Muse and exports read first. */
+  /** Current frame, visible layers composited — what Sunny and exports read first. */
   cells: (string | null)[];
   frames: PixelFrame[];
   frameIndex: number;
@@ -167,7 +167,7 @@ export function sketchIsEmpty(doc: SketchDoc): boolean {
   return doc.layers.every(sketchLayerEmpty);
 }
 
-/** Accept layered documents, Muse write-backs and old flat sketches alike.
+/** Accept layered documents, Sunny write-backs and old flat sketches alike.
  *  An old sketch keeps everything: its tracing background becomes the bottom
  *  底图 layer and its strokes become 图层 1 above it, selected, so opening an
  *  old drawing never silently starts editing the picture underneath. */
@@ -279,7 +279,7 @@ export function clonePixel(doc: PixelDoc): PixelDoc {
   return JSON.parse(JSON.stringify(doc)) as PixelDoc;
 }
 
-/** Accept old flat pixel documents and Muse write-backs alike. */
+/** Accept old flat pixel documents and Sunny write-backs alike. */
 export function normalizePixelDoc(input: {
   size: number;
   cells: (string | null)[];
@@ -396,6 +396,14 @@ export function drawShape(ctx: CanvasRenderingContext2D, s: Shape) {
   ctx.lineWidth = s.w;
   if (s.t === "pen" || s.t === "eraser") {
     if (s.t === "eraser") ctx.globalCompositeOperation = "destination-out";
+    // A filled pen shape is a closed outline Sunny sent compactly
+    // (saveSketchCompact path with fill): paint the inside, then the edge.
+    if (s.t === "pen" && s.fill && s.pts.length >= 3) {
+      ctx.beginPath();
+      s.pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+      ctx.closePath();
+      ctx.fill();
+    }
     strokePath(ctx, s.pts);
   } else if (s.t === "curve") {
     ctx.beginPath();

@@ -161,7 +161,7 @@ export function LiveVideo({ onCapturing, onGoPhoto, onGoVideo, onPhotoLinkResult
       streamRef.current = stream;
       if (videoRef.current) { videoRef.current.srcObject = stream; await videoRef.current.play(); }
       setWaiting(false); setCapturing(true); onCapturing(true);
-      setMsg("正在捕捉：每 1.5 秒存一帧到临时文件夹，最多最近 100 张，Muse 都能看。你可以直接问 Muse 看到的是什么。");
+      setMsg("正在捕捉：每 1.5 秒存一帧到临时文件夹，最多最近 100 张，Sunny 都能看。你可以直接问 Sunny 看到的是什么。");
       void sendFrame();
       timerRef.current = setInterval(() => void sendFrame(), 1500);
     } catch {
@@ -235,7 +235,7 @@ export function LiveVideo({ onCapturing, onGoPhoto, onGoVideo, onPhotoLinkResult
   return (
     <div className="h-full overflow-y-auto pb-safe">
       <div className="mx-auto max-w-3xl px-3 py-3">
-        <p className="text-sm leading-6 text-[var(--dim)]">摄像头捕捉画面，你可以跟 Muse 说话问“看到的是什么植物”。这不是连续实时流：每 1.5 秒截一帧，存进素材管理的临时文件夹（7 天后删除），最多保留最近 100 张、约 150 秒，第 101 张进来就删最旧一张。这些帧 Muse 都能看到、能跟你讨论；看中哪一帧，选出来放到照片区继续编辑。点开始后延迟 2 秒才捕捉，避免录进你说话的内容。</p>
+        <p className="text-sm leading-6 text-[var(--dim)]">摄像头捕捉画面，你可以跟 Sunny 说话问“看到的是什么植物”。这不是连续实时流：每 1.5 秒截一帧，存进素材管理的临时文件夹（7 天后删除），最多保留最近 100 张、约 150 秒，第 101 张进来就删最旧一张。这些帧 Sunny 都能看到、能跟你讨论；看中哪一帧，选出来放到照片区继续编辑。点开始后延迟 2 秒才捕捉，避免录进你说话的内容。</p>
         {msg && <p role="status" className="mt-2 text-sm font-semibold">{msg}</p>}
         {err && <p role="alert" className="mt-2 text-sm font-semibold text-[#c62f2f] dark:text-[#ff8a8a]">{err}</p>}
         <div className="mt-3 grid grid-cols-2 gap-2">
@@ -263,7 +263,7 @@ export function LiveVideo({ onCapturing, onGoPhoto, onGoVideo, onPhotoLinkResult
             )}
           </div>
           <p className="mt-1 text-xs leading-5 text-[var(--dim)]">
-            每 1.5 秒一帧，在临时文件夹里只留最近 100 张（约 150 秒），7 天后删除。点下面任意一帧看大图，再放到照片区编辑；也可以直接跟 Muse 说“把倒数第 3 帧放到照片区”，或报帧上的时间，Muse 就放过去。放到照片区的是独立的一张，之后原帧被新的顶掉也不影响它。不想留的选中那一帧点「删除这一帧」，或者点上面「删掉全部帧」（收藏的留着）：删除都是先进临时文件夹这个垃圾桶、标上已删除，7 天内能从素材管理找回，没提走才自动删除。
+            每 1.5 秒一帧，在临时文件夹里只留最近 100 张（约 150 秒），7 天后删除。点下面任意一帧看大图，再放到照片区编辑；也可以直接跟 Sunny 说“把倒数第 3 帧放到照片区”，或报帧上的时间，Sunny 就放过去。放到照片区的是独立的一张，之后原帧被新的顶掉也不影响它。不想留的选中那一帧点「删除这一帧」，或者点上面「删掉全部帧」（收藏的留着）：删除都是先进临时文件夹这个垃圾桶、标上已删除，7 天内能从素材管理找回，没提走才自动删除。
           </p>
           {framesQuery.isPending ? (
             <p className="mt-2 text-sm text-[var(--dim)]">正在读临时文件夹里的帧…</p>
@@ -370,7 +370,7 @@ export function LiveVideo({ onCapturing, onGoPhoto, onGoVideo, onPhotoLinkResult
             <button type="button" className={`${btn} h-11`} onClick={onGoPhoto}>去照片区</button>
             <button type="button" className={`${btn} h-11`} onClick={onGoVideo}>去视频区处理</button>
           </div>
-          <p className="mt-2 text-xs leading-5 text-[var(--dim)]">抓到的画面、视频放哪个区，也可以直接跟 Muse 说，Muse 按你的意思放置和处理。</p>
+          <p className="mt-2 text-xs leading-5 text-[var(--dim)]">抓到的画面、视频放哪个区，也可以直接跟 Sunny 说，Sunny 按你的意思放置和处理。</p>
         </div>
       </div>
     </div>

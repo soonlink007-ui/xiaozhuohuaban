@@ -25,11 +25,14 @@ const leftText = (expiresAt: string | null | undefined) => {
   return hours < 24 ? `还剩 ${hours} 小时自动删除` : `还剩 ${Math.ceil(hours / 24)} 天自动删除`;
 };
 
-export function HistoryPanel({ drawings, storage, onOpen, onGoAssets }: {
+export function HistoryPanel({ drawings, storage, onOpen, onGoAssets, fromLabel, onBack }: {
   drawings: AssetDrawing[];
   storage: Storage | undefined;
   onOpen: (d: AssetDrawing) => void;
   onGoAssets: () => void;
+  /** The canvas area this was opened from; 返回 goes straight back there. */
+  fromLabel: string;
+  onBack: () => void;
 }) {
   const foldersQuery = useQuery({ queryKey: ["folders"], queryFn: () => api.listFolders({}), refetchInterval: 15000 });
   const folders = foldersQuery.data?.folders ?? [];
@@ -69,6 +72,14 @@ export function HistoryPanel({ drawings, storage, onOpen, onGoAssets }: {
     <div className="h-full overflow-y-auto pb-safe">
       <div className="mx-auto max-w-3xl px-3 py-3">
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            aria-label={`返回${fromLabel}`}
+            onClick={onBack}
+            className="h-10 shrink-0 rounded-xl bg-[var(--accent)] px-3.5 text-sm font-bold text-[var(--on-accent)]"
+          >
+            ‹ 返回{fromLabel}
+          </button>
           <h2 className="min-w-0 flex-1 text-lg font-bold">历史记录</h2>
           <button type="button" onClick={onGoAssets} className="h-10 shrink-0 rounded-xl bg-[var(--surface)] px-3 text-sm font-bold">
             去素材管理整理

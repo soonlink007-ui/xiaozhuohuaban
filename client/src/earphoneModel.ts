@@ -1,4 +1,4 @@
-// HAVIT i39 耳机支架 v20（一体带版，未定稿）—— the actual STL Muse and the user
+// HAVIT i39 耳机支架 v20（一体带版，未定稿）—— the actual STL Sunny and 小宝
 // iterated on 2026-12-14 (havit-i39-holder-v20-one-ribbon.stl, 4800 triangles,
 // millimetres, Z up, about 188 x 178 x 55 mm), packed as 0.1 mm int16 vertices
 // plus uint16 indices so the real model opens in the 3D area with no download.

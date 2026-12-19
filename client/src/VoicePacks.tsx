@@ -237,7 +237,7 @@ export function VoicePacks({ packs, selectedId, speeches, current, getBuffer, on
           <>
             <p className="mt-0.5 text-xs leading-5 text-[var(--dim)]">从声音列表里选中的《{current.title}》提取，几秒就好；原声一点不动，做完原声删掉也能用音色包。</p>
             <input aria-label="音色包的名字" value={name} {...FIELDS.createVoicePack.name}
-              placeholder="音色包的名字，比如：我的音色"
+              placeholder="音色包的名字，比如：小宝的音色"
               onChange={(e) => setName(e.target.value)}
               className="mt-1.5 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-base" />
             <input aria-label="录音里说的话，可选" value={referenceText} {...FIELDS.createVoicePack.referenceText}

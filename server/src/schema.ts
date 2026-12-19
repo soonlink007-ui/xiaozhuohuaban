@@ -7,7 +7,7 @@ export const drawings = sqliteTable("drawings", {
   document: text("document").notNull(),
   imageBlobKey: text("image_blob_key"),
   origin: text("origin", { enum: ["user", "sunny"] }).notNull().default("user"),
-  // For a Muse version, the user's drawing it was made from.
+  // For a Sunny version, the user's drawing it was made from.
   sourceId: integer("source_id"),
   // Autosaved work in progress; a formal save or send clears this.
   isDraft: integer("is_draft", { mode: "boolean" }).notNull().default(false),
@@ -62,7 +62,7 @@ export const folders = sqliteTable("folders", {
     .$defaultFn(() => new Date()),
 });
 
-/** The single board: which drawing is open in each mode, and any Muse edit in flight. */
+/** The single board: which drawing is open in each mode, and any Sunny edit in flight. */
 export const boardState = sqliteTable("board_state", {
   id: integer("id").primaryKey(),
   activeMode: text("active_mode", { enum: ["sketch", "pixel", "three"] }).notNull().default("sketch"),
@@ -114,10 +114,10 @@ export const boardState = sqliteTable("board_state", {
   // Legacy mirror of the 临时文件夹 retention; folders own the real rule.
   retentionDays: integer("retention_days").notNull().default(7),
   // 当前操控设备, hand-picked (null = 自动). The board's content is one
-  // cloud copy every device syncs to; this only says which screen Muse
-  // is discussing and where a new Muse version opens itself.
+  // cloud copy every device syncs to; this only says which screen Sunny
+  // is discussing and where a new Sunny version opens itself.
   controlDeviceId: text("control_device_id"),
-  // The device the voice chat is on, marked by Muse (who can see the
+  // The device the voice chat is on, marked by Sunny (who can see the
   // chat's device) or by the user in 设置 — the board page itself gets no
   // signal about the shell's microphone. 自动 defaults to it while it
   // also has the board open.
@@ -128,7 +128,7 @@ export const boardState = sqliteTable("board_state", {
     .$defaultFn(() => new Date()),
 });
 
-/** The exact source picture each video was made from, so Muse can change the
+/** The exact source picture each video was made from, so Sunny can change the
  *  prompt from chat and regenerate without the client re-uploading it. */
 export const videoSourceImages = sqliteTable("video_source_images", {
   videoId: integer("video_id").primaryKey(),
@@ -136,7 +136,7 @@ export const videoSourceImages = sqliteTable("video_source_images", {
   mimeType: text("mime_type").notNull(),
 });
 
-/** The current bytes of each photo, so Muse can read the actual picture
+/** The current bytes of each photo, so Sunny can read the actual picture
  *  from chat (not just a browser URL), edit it, and write a new version back. */
 export const photoImages = sqliteTable("photo_images", {
   photoId: integer("photo_id").primaryKey(),
@@ -144,7 +144,7 @@ export const photoImages = sqliteTable("photo_images", {
   mimeType: text("mime_type").notNull(),
 });
 
-/** Current bytes of each audio file, so Muse can process it on the cloud machine. */
+/** Current bytes of each audio file, so Sunny can process it on the cloud machine. */
 export const audioFiles = sqliteTable("audio_files", {
   audioId: integer("audio_id").primaryKey(),
   audioBase64: text("audio_base64").notNull(),

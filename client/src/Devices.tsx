@@ -1,7 +1,7 @@
 // 多设备：同一 Muse 账号在几台设备上打开小卓画板，内容是云端同一份、
 // 各台自动同步；每台自己的标签页和平移缩放视角可以不同。这里是这台
 // 设备的身份、自动认的名字，和设置里的「当前操控设备」多选一列表。
-// 画板页面拿不到 Muse 语音聊天开在哪台的信号：Muse 知道语音在哪台时
+// 画板页面拿不到 Muse 语音聊天开在哪台的信号：Sunny 知道语音在哪台时
 // 会自己标记（setVoiceChatDevice），这里也有「语音聊天在这台」兜底。
 import { useEffect, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
@@ -155,7 +155,7 @@ export function DeviceSettings({
         : input.kind === "voice"
           ? input.deviceId ? "记下了：语音聊天在这台。没手动选时，默认就操控这台。" : "语音聊天的标记清掉了。"
           : input.deviceId
-            ? `当前操控：${chosen?.name ?? "选中的那台"}。跟 Muse 说话时，讨论和新版本都以那台为准。`
+            ? `当前操控：${chosen?.name ?? "选中的那台"}。跟 Sunny 说话时，讨论和新版本都以那台为准。`
             : `回到自动了${chosen ? `，现在操控的是${chosen.name}` : ""}。`);
       if (input.kind === "rename") setNameTouched(false);
     },
@@ -174,7 +174,7 @@ export function DeviceSettings({
       <p className="text-sm font-bold">当前操控设备</p>
       <p className="mt-1 text-sm leading-6 text-[var(--dim)]">
         内容是云端同一份：一台改了，其他台几秒内看到同一内容，各台的标签页和视角可以不同。
-        这里多选一选跟 Muse 说话时操控哪台——手机说话、画板只在电脑或 iPad 上，就选那台。
+        这里多选一选跟 Sunny 说话时操控哪台——手机说话、画板只在电脑或 iPad 上，就选那台。
         列表只列在线的，约一分半没报到自动移出；选中的离线先临时回退。细节在帮助里。
       </p>
       {state && (
@@ -255,7 +255,7 @@ export function DeviceSettings({
           {control?.voice_device_id === thisId ? "语音聊天不在这台了" : "语音聊天在这台"}
         </button>
         <span className="min-w-0 flex-1 self-center text-xs leading-5 text-[var(--dim)]">
-          画板页面看不到 Muse 的麦克风开在哪台，Muse 知道时它会自己认；认错或没认时，在正在说话的那台点这个。
+          画板页面看不到 Muse 的麦克风开在哪台，Sunny 知道时它会自己认；认错或没认时，在正在说话的那台点这个。
         </span>
       </div>
       <label className="mt-3 block text-sm font-semibold text-[var(--dim)]" htmlFor="board-device-name">

@@ -2,7 +2,7 @@
 
 Xiaozhuo Huaban is a Chinese-language creation board that runs as a Muse space: talk with Muse while you sketch, make pixel art, build 3D, and generate images, video and audio, with all assets managed in one place. It suits learning game development, making small-game assets, and sketching ideas. The original is the universal version: one project auto-adapts to iPhone, iPad, iPad Pro, Mac and Android phones — no per-device clones. Data lives on the cloud machine of your own Muse account; different accounts do not share drawings. A dynamic space has no public share link; to let someone else use it, send them this repository and rebuild it in their own Muse account.
 
-Current version: v4.5 (2026-12-19).
+Current version: v4.6 (2026-12-19). New in v4.6: Muse writes whole pictures back through compact actions (savePixelArtCompact / saveSketchCompact / saveVoxelSceneCompact / saveModelCompact) — one compact description, expanded on the server, instead of cell-by-cell data that is slow and can exceed limits; History in the four canvas zones keeps the original tab highlighted and has a "‹ Back" return.
 
 ## Usage scenario: talk while you draw, Muse sees the same picture
 
@@ -19,7 +19,7 @@ How to prepare this scenario:
 
 Send this whole sentence to your Muse:
 
-> Please open my GitHub repository https://github.com/soonlink007-ui/xiaozhuohuaban and generate the "小卓画板" space in my own Muse account on the Meta cloud machine directly from the ready-made source in the repository (client/, server/, drizzle/) — do not rewrite it from scratch; then test zone by zone (draw a stroke, undo, reload, undo again). If the source cannot be generated as-is, read the staged project description in docs/ and rebuild following the 7 stages. The debugging lessons in the documents must be followed, especially: undo history stored on the server, linkage off means never changing the other side, and mesh vertex colours must not be dropped.
+> Please open my GitHub repository https://github.com/soonlink007-ui/xiaozhuohuaban and generate the "小卓画板" space in my own Muse account on the Meta cloud machine directly from the ready-made source in the repository (client/, server/, drizzle/) — do not rewrite it from scratch; then test zone by zone (draw a stroke, undo, reload, undo again). If the source cannot be generated as-is, read the staged project description in docs/ and rebuild following the 7 stages. The debugging lessons in the documents must be followed, especially: undo history stored on the server, linkage off means never changing the other side, and mesh vertex colours must not be dropped, and Before generating or operating, you must first read through this repository's README and all documents in docs/; whole-picture write-backs must use the compact actions (savePixelArtCompact/saveSketchCompact/saveVoxelSceneCompact/saveModelCompact), never cell-by-cell/point-by-point/block-by-block document data.
 
 You can also rebuild directly from this repository's source (client/, server/, drizzle/) inside a Muse space. The source is in Muse TypeScript space format (React client + server actions + Drizzle migrations) and depends on the Muse space runtime; a plain web server cannot run it as-is.
 
@@ -66,7 +66,7 @@ This repository contains no user drawings, photos, audio, databases or secrets; 
 
 小卓画板是一个在 Muse 空间里运行的中文创作工具：一边和 Muse 说话，一边涂画、做像素、搭 3D、生成图片/视频/音频，素材统一管理。适合学游戏开发、做小游戏素材、随手画想法。原始版即通用版，一个项目自动适配 iPhone、iPad、iPad Pro、Mac 和安卓手机，不用为每种设备克隆。数据存在使用者自己 Muse 账号的云机上；不同账号的画作不互通。动态空间没有公开分享链接，想让别人用，把本仓库发给他们，在他们自己的 Muse 账号里重建。
 
-当前版本：v4.5（2026-12-19）。
+当前版本：v4.6（2026-12-19）。v4.6 新增：Muse 整幅写回走紧凑入口（savePixelArtCompact / saveSketchCompact / saveVoxelSceneCompact / saveModelCompact），整幅一次传、服务端展开，不再逐像素/逐点/逐方块传（慢且会超限）；四画布区历史记录打开时原标签保持反白，左上角「‹ 返回某区」回原状态。
 
 ## 使用场景：边说话边画，Muse 看同一幅画
 
@@ -83,7 +83,7 @@ This repository contains no user drawings, photos, audio, databases or secrets; 
 
 把下面整句发给你的 Muse：
 
-> 请打开我的 GitHub 仓库 https://github.com/soonlink007-ui/xiaozhuohuaban ，读 docs 里的《项目描述-精简分阶段版.md》，按 7 段顺序在我自己的 Muse 账号、Meta 送的云机上创建“小卓画板”，一次做一段、试好再下一段。文档里写的调试教训必须遵守，尤其撤销记录要存服务端、联动关时不改另一边、mesh 颜色不能丢。
+> 请打开我的 GitHub 仓库 https://github.com/soonlink007-ui/xiaozhuohuaban ，直接用仓库里现成的源码（client/、server/、drizzle/）在我自己的 Muse 账号、Meta 云机上生成“小卓画板”空间，不要从零重写；生成后逐区测试（画一笔→撤销→刷新→再撤销）。如果源码原样生成不通，再读 docs 里的《项目描述-精简分阶段版.md》按 7 段顺序重建。文档里写的调试教训必须遵守，尤其撤销记录要存服务端、联动关时不改另一边、mesh 颜色不能丢、生成/操作前必须先通读本仓库 README 和 docs 里的全部说明文档；整幅画写回必须走紧凑入口（savePixelArtCompact/saveSketchCompact/saveVoxelSceneCompact/saveModelCompact），不许逐像素/逐点/逐方块传 document。
 
 也可以直接用本仓库源码（client/、server/、drizzle/）在 Muse 空间里重建；源码是 Muse TypeScript 空间格式（React 客户端 + server actions + Drizzle 迁移），依赖里有 Muse 空间运行时，普通网页服务器不能直接跑。
 

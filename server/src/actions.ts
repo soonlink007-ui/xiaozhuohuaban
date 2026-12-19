@@ -2,8 +2,14 @@ import { defineAction, z, type ActionsModule, type Ctx } from "@hatch/space-sdk"
 import { and, asc, desc, eq, isNotNull, isNull, like, lt, ne } from "drizzle-orm";
 import * as schema from "./schema";
 import { buildBlockWorldScene } from "./blockScene";
+import {
+  buildPrimitiveMesh, compactShapeSchema, expandPixelArt, expandSketchShapes,
+  expandVoxels, pixelDocument, pixelPaletteSchema, pixelRowsSchema,
+  primitiveSchema, voxelFillSchema, voxelLayerSchema, voxelPaletteSchema,
+  voxelTupleSchema, type CompactVoxel,
+} from "./compact";
 
-// The editable document format, handed to Muse alongside every drawing so the
+// The editable document format, handed to Sunny alongside every drawing so the
 // agent can render, understand, and write back the same shape of data.
 const FORMAT =
   'document 是 JSON。涂画: {"kind":"sketch","width":900,"height":1500,"originX":0,"originY":0,"layers":[...],"currentLayer":"层id","shapes":[...],"background":null}。默认画布 900×1500；「四周扩充」每边 +225、最大 2700×3300，只增大 width/height 并把 originX/originY 向外移动，已有笔画、文字和底图坐标原样不动，所以扩出的新区域可以是负坐标。当前纸面范围是 x originX..originX+width、y originY..originY+height。' +
@@ -11,32 +17,32 @@ const FORMAT =
   'image 是 AI图/照片底图层引用的原图作品 id 和它原来放置的矩形 x/y/width/height：渲染时把原图等比放进这个矩形，再按顺序画该层 shapes；扩充画纸只在周围加纸，绝不拉伸或重新居中底图。eraser 只擦自己这一层（能擦掉看到的底图部分，但原图文件本身没改）；visible:false 的层不显示但数据还在。' +
   '每层 shapes 里 t 为 pen/eraser（pts 为 [{x,y}] 点列）、line/rect/ellipse/arrow（a、b 为两端点，rect/ellipse 可带 fill:true）、' +
   'curve（a 起点、c 控制点、b 终点，二次贝塞尔）、text（at 位置、text 文字、size 字号）、cut（pts 为闭合选区点列，只把这一层选区里的像素切掉，没有 color/w）；其他每项带 color（#rrggbb）和 w（线宽，text 除外），画板自己画的还带 seq（跨层落笔顺序，撤销靠它，原样保留）。' +
-  '涂画「抓取」是 Photoshop 式当前层框选/套索：橙色虚线只是本机选区，不进 document；选好后另选抓成图层、移动、删除或换颜色。抓到的透明 PNG 是独立图片作品，插在原层正上方成 image 图层（矩形就是选区外框或移动后的外框）；移动/换颜色同时在原层末尾加 cut，删除只加 cut，原图文件和其他层不动，操作可撤销并跨设备同步。用户口述复杂抓取时 Muse 必须先 getDeviceControl 再 getLatestDrawing fresh-read 当前涂画 document 和缩略图，按用户描述认准图层与坐标区域，分不清先问不要猜；图层有导入/照片 image 时用 getCurrentPhoto({id:image.drawingId,includeImage:true}) 取原图字节（AI 图用 getDrawing 的 imageUrl），在本地按图层矩形和 shapes 渲染/裁出透明 PNG，用 uploadPhoto（openInPhoto:false，imageBase64 可传 $file）存抓取图，再用 savePolishedDrawing 写回保留尺寸和全部图层的新版：抓成图层只插新层，移动/换颜色原层加 cut 并插新层，删除只加 cut；不要压平图层，不要把选区虚线画进 document。' +
+  '涂画「抓取」是 Photoshop 式当前层框选/套索：橙色虚线只是本机选区，不进 document；选好后另选抓成图层、移动、删除或换颜色。抓到的透明 PNG 是独立图片作品，插在原层正上方成 image 图层（矩形就是选区外框或移动后的外框）；移动/换颜色同时在原层末尾加 cut，删除只加 cut，原图文件和其他层不动，操作可撤销并跨设备同步。用户口述复杂抓取时 Sunny 必须先 getDeviceControl 再 getLatestDrawing fresh-read 当前涂画 document 和缩略图，按用户描述认准图层与坐标区域，分不清先问不要猜；图层有导入/照片 image 时用 getCurrentPhoto({id:image.drawingId,includeImage:true}) 取原图字节（AI 图用 getDrawing 的 imageUrl），在本地按图层矩形和 shapes 渲染/裁出透明 PNG，用 uploadPhoto（openInPhoto:false，imageBase64 可传 $file）存抓取图，再用 savePolishedDrawing 写回保留尺寸和全部图层的新版：抓成图层只插新层，移动/换颜色原层加 cut 并插新层，删除只加 cut；不要压平图层，不要把选区虚线画进 document。' +
   '涂画「导入」在「导出」旁边：PNG、JPG/JPEG/JFIF、WebP、GIF（第一帧）、BMP、SVG、AVIF、ICO 直接解码，HEIC/HEIF/TIFF 以这台设备浏览器能解为准，转 JPEG/PNG 存成图片作品并放最下面底图层、当前绘画层仍选中；PDF/PPTX 不能直接变成图层，须先导出或截图成 PNG/JPG。' +
   '顶层 shapes 只是所有可见层 shapes 从下到上拼起来的兼容副本、background 只是第一张底图的兼容副本，冲突时以 layers 为准，绝不要只改顶层 shapes。' +
-  'Muse 写回涂画必须保留 width/height/originX/originY、layers 的 id、顺序、名字、显隐、透明度、image（含矩形）和 currentLayer，除非用户明确要求扩充或移动；漏写尺寸时服务端会从原画补齐，绝不能把扩充过的画布缩回默认，以及没被要求改的层原样不动；只改用户指定的那一层（没指定就只改 currentLayer），新增/删除/调序/改透明度须是用户的意思，改完让顶层 shapes/background 与 layers 一致（服务端也会再同步一次）。' +
+  'Sunny 写回涂画必须保留 width/height/originX/originY、layers 的 id、顺序、名字、显隐、透明度、image（含矩形）和 currentLayer，除非用户明确要求扩充或移动；漏写尺寸时服务端会从原画补齐，绝不能把扩充过的画布缩回默认，以及没被要求改的层原样不动；只改用户指定的那一层（没指定就只改 currentLayer），新增/删除/调序/改透明度须是用户的意思，改完让顶层 shapes/background 与 layers 一致（服务端也会再同步一次）。' +
   '没有 layers 的旧涂画：background:{drawingId,opacity,visible} 是最下面的底图层，shapes 是它上面的图层 1，画板打开时就这样迁移、什么都不丢；curvePts 是还没点完的曲线点。' +
   '像素2D: {"kind":"pixel","size":32,"cells":[...],"frames":[...],"frameIndex":0,"layerIndex":0}。默认 32×32 格，另有 16×16、64×64 预设；「四周扩充」每边 +8 格、最大 192×192 格，所以 size 可以是 16..192 的整数，扩充时所有帧和图层原来的画逐格留在中间、新区域透明。' +
   'cells 是当前帧所有可见图层合成后的结果，长度 size*size、按行优先，每格为 "#rrggbb" 或 null（透明）；' +
-  'frames 每帧有 layers（从下到上，每层 id、name、visible、cells），layerIndex 是当前层。改像素2D时保留当前 size、帧和图层结构与 id，除非用户明确要求扩充或换预设，只改用户指定的帧和层（没指定就只改当前帧当前层），并让顶层 cells 与当前帧合成结果一致；没有 frames 的旧像素2D只看 cells。' +
+  'frames 每帧有 layers（从下到上，每层 id、name、visible、cells），layerIndex 是当前层。改像素2D时保留当前 size、帧和图层结构与 id，除非用户明确要求扩充或换预设，只改用户指定的帧和层（没指定就只改当前帧当前层），并让顶层 cells 与当前帧合成结果一致；没有 frames 的旧像素2D只看 cells。整幅新像素画不要逐格写 cells，用 savePixelArtCompact 一次传 palette+rows（每行一串字符），服务端展开；整幅涂画用 saveSketchCompact（path 字符串等紧凑形状）、整个方块场景用 saveVoxelSceneCompact（fills 范围/layers 字符图）、参数化平滑模型用 saveModelCompact（primitives 零件），都不要逐点、逐方块、逐网格数字写 document。' +
   '所有操作（每一笔、清空当前层、撤销/重做、选层/显隐/增删调序/改名/透明度、像素帧、3D 增删改、模式、工具设置）都同步到服务端，空画布也存（涂画所有层都空且无底图才是真的空了）；document 永远是最新状态，imageUrl 缩略图紧随其后，冲突时以 document 为准。' +
   '像素3D/3D 是同一个场景的两个标签: {"kind":"three","space":{"width":32,"depth":32,"height":32},"voxels":[{"x":0,"y":0,"z":0,"color":"#rrggbb","block":"grass|dirt|stone|log|planks|leaves|sand|brick|glass|snow|gold|diamond（可省，省了是纯色）"}],' +
   '"objects":[{"id":"...","type":"box|sphere|cylinder","x":0,"y":0.5,"z":0,"scale":1,"color":"#rrggbb"}],"lines":[{"id":"...","color":"#rrggbb","height":1,"points":[{"x":0,"z":0}]}],' +
   '"view":"voxel|smooth|model","model":null 或 {"kind":"earphone|mesh","name":"...","mesh":{"positions":[...],"indices":[...],"colors":["#rrggbb"]},"x":0,"y":0,"z":0,"scale":1,"rotY":0,"tilt":false,"color":"#rrggbb"},"smooth":null 或同 mesh 形状,"syncViews":true,"syncPending":null,"voxelsFromModel":false}；' +
   'mesh 的 colors 要么整组省掉，要么和顶点一一对应（长度=positions 长度/3），拼零件时每个零件给满自己的颜色数，少几个会让后面零件颜色错位、服务端会拒收。' +
-  'space 是同一场景共同的空间尺寸（width 长 × depth 宽 × height 高），默认 32×32×32 格；「扩地板」四周各 +8 格、「加高度」+16 格，最大 128×128×128 格，只改 space，voxels/model/objects/lines 坐标原样不动。方块 x -width/2..width/2-1、z -depth/2..depth/2-1、y 0..height-1 向上、1 格=1 个方块，体素最多 6000 个；Muse 写回必须保留 space，除非用户明确要求扩充，漏写时服务端会从原场景补齐。「选取」工具把选取和操作分开：像素3D单选/多选方块（多选可点选增减或拖框圈一堆）、3D单选/多选物体，高亮只在本机；选好后另选换颜色、删除或移动，移动时按住一个已选中的拖动、整组保持形状落位，操作才写入 document 并可撤销、跨设备同步。view=voxel 是像素3D 方块，smooth 是方块平滑出的现实物品，model 是原平滑模型。' +
-  '联动开关 syncViews（缺省/旧画=true，默认开，用户在底部工具栏切换，写回时必须原样保留，不要自己改）：syncViews=true 时两边同步，Muse 改了 voxels 就要让 smooth 跟上（自己重算 smooth，或保留旧 smooth 并设 syncPending:"smooth"，画板切到 3D 时会按最新方块重算；不要留一份看着像最新、其实对不上的 smooth 且不标 pending），改了 model/smooth 形状就要把 voxels 一起更新成对应的方块（模型改动也可设 syncPending:"voxels"，但只在 voxelsFromModel=true 或 voxels 为空时画板才会按模型重新体素化）；objects/lines 联动时两边都显示。syncViews=false 时两边独立：只改用户说的那一边，另一边的 voxels/smooth/model 原样保留、不要重算不要清空，objects/lines 只算 3D 那边。syncPending 是 "smooth"|"voxels"|null，表示最后一次改动让哪边过期了（读到 syncPending:"smooth" 时以 voxels 为准、smooth 是旧的；"voxels" 时以 model 为准）；voxelsFromModel=true 表示方块是从 model 体素化来的，不是的话联动也绝不能拿 model 覆盖自己搭的方块。' +
+  'space 是同一场景共同的空间尺寸（width 长 × depth 宽 × height 高），默认 32×32×32 格；「扩地板」四周各 +8 格、「加高度」+16 格，最大 128×128×128 格，只改 space，voxels/model/objects/lines 坐标原样不动。方块 x -width/2..width/2-1、z -depth/2..depth/2-1、y 0..height-1 向上、1 格=1 个方块，体素最多 6000 个；Sunny 写回必须保留 space，除非用户明确要求扩充，漏写时服务端会从原场景补齐。「选取」工具把选取和操作分开：像素3D单选/多选方块（多选可点选增减或拖框圈一堆）、3D单选/多选物体，高亮只在本机；选好后另选换颜色、删除或移动，移动时按住一个已选中的拖动、整组保持形状落位，操作才写入 document 并可撤销、跨设备同步。view=voxel 是像素3D 方块，smooth 是方块平滑出的现实物品，model 是原平滑模型。' +
+  '联动开关 syncViews（缺省/旧画=true，默认开，用户在底部工具栏切换，写回时必须原样保留，不要自己改）：syncViews=true 时两边同步，Sunny 改了 voxels 就要让 smooth 跟上（自己重算 smooth，或保留旧 smooth 并设 syncPending:"smooth"，画板切到 3D 时会按最新方块重算；不要留一份看着像最新、其实对不上的 smooth 且不标 pending），改了 model/smooth 形状就要把 voxels 一起更新成对应的方块（模型改动也可设 syncPending:"voxels"，但只在 voxelsFromModel=true 或 voxels 为空时画板才会按模型重新体素化）；objects/lines 联动时两边都显示。syncViews=false 时两边独立：只改用户说的那一边，另一边的 voxels/smooth/model 原样保留、不要重算不要清空，objects/lines 只算 3D 那边。syncPending 是 "smooth"|"voxels"|null，表示最后一次改动让哪边过期了（读到 syncPending:"smooth" 时以 voxels 为准、smooth 是旧的；"voxels" 时以 model 为准）；voxelsFromModel=true 表示方块是从 model 体素化来的，不是的话联动也绝不能拿 model 覆盖自己搭的方块。' +
   'model.kind=earphone 是内置的 HAVIT i39 耳机支架 v20 一体带版（未定稿，源文件 ~/workspace/your_files/havit-i39-holder/havit-i39-holder-v20-one-ribbon.stl，毫米 Z 向上，场景里 1 格=10mm、Y 向上、居中落地）；' +
-  '用户在聊天里说改耳机支架形状时，Muse 按以往的参数化模型改出新 STL，换算成场景坐标（Y 向上、1 格=10mm、居中、最低点 y=0）的 positions+indices，以 model.kind=mesh 写回（name 写清版本），或按用户意思只改 voxels；不要假装改了内置模型本身。' +
-  '四个区都有「清空并恢复默认」：用户两步确认后，旧内容不是马上删掉：keepInTempBeforeReset 先把当前非空的那一幅/那一场景整幅原样放进素材管理临时文件夹（标题图层/帧/场景标签收藏撤销历史都跟着，保留期限从这一刻起算、默认 7 天后没移走才自动删除，移进其他文件夹按那个文件夹期限/自建默认永久、收藏豁免；存不上就不清空），保存成功才另开空白新作品一键清掉全部内容（涂画全部图层底图笔迹不用逐层清、像素2D全部帧和图层、像素3D/3D 同一场景的方块平滑版原模型物体线条一起，素材管理别的作品不动），尺寸按那台设备当时画布区的大小重新定——涂画是画布区实际像素（含屏幕像素密度、封顶 2700×3300，所以大屏上可以是横纸、origin 回到 0,0、只有一个图层 1），像素2D 按短边取 16..96 格一帧一层，3D 空间长宽高同数 32..64 格；空区第一次使用也这样初始化。新空白是普通内容修改：自动保存、跨设备同步，撤销也能退回清空前，但独立找回靠临时文件夹里那份旧作品，继续画新的不会盖掉它。Muse 读到既不是出厂默认、也不是扩充出来的尺寸时不要当成错误、更不要缩回默认，写回原样保留。' +
-  '临时文件夹就是垃圾桶：用户在任何区点删除整份内容（照片、录音/音频、实时帧，或在素材管理删涂画/像素/3D/AI图/视频等任何作品），都不是马上销毁，而是整份原样放进素材管理的系统临时文件夹、标上已删除（trashed_at），从自己那个区的列表里消失；临时文件夹默认 7 天，期限从点删除那一刻起算，7 天里没找回、没提到其他文件夹，每日清理才真正自动删除（期限在设置里改过就按实际天数，正在垫在涂画底图层里的原图先不自动删）。比如拍了一张觉得不合适删掉，后面拍的还不如第一张，就去素材管理临时文件夹把标着已删除的那张点开找回——点开、移到其他文件夹或收藏都算找回，移进自建文件夹默认永久。Muse 在聊天里被请来删东西也走 deleteDrawing/deleteMany（进垃圾桶），找回用 restoreDrawings 或直接打开；只有用户明说彻底删掉才用 deleteForever（也只能删已经在垃圾桶里的）；素材管理顶部「临时文件夹 · 期限」按钮旁边有「清空临时文件夹中的内容」，全部清空和勾选后选择性永久删除都先 previewEmptyTempFolder（选择性传 ids）写清数量和大小、用户确认后才 emptyTempFolder 永久删除确认的临时内容，「管理临时文件夹中的内容」按钮里勾选后只一键按区放进相应目录或选择性永久删除、不选自建文件夹，进相应目录后再移到自建文件夹（已删除、没点删除的和其中收藏都算），正在打开/使用/处理中的和被保留作品或其撤销记录引用的原图留下，其他文件夹不动，Muse 不能跳过预览确认自己清空。画布里面的橡皮、删选区/图层/方块是编辑，靠撤销找回，不进垃圾桶；实时帧滚动顶掉最旧的、视频新版覆盖旧版这类自动轮换也不是用户点删除，照旧。' +
-  '素材管理有九个与内容标签区一一对应的系统默认文件夹（kind=default，永久保存、不自动删除，名字不改、不能删，可以建子文件夹）：涂画、像素2D、3D、像素3D、AI图、照片区、视频区、音频区、实时视频区；area 分别是 sketch/pixel/three/pixel3d/image/photo/video/audio/liveframe。新建和删掉的内容仍先按原规矩进临时文件夹，不会自己乱搬已有作品；「管理临时文件夹中的内容」里勾选后点「一键放到相应的目录」，或 Muse 被明确请来归位时用 moveDrawingsToDefaultFolders，就按每份内容现在的区分别转进对应默认文件夹（3D 场景按现在显示的是平滑 3D 还是像素3D），已删除的转出去就是找回；这个按钮里不选自建文件夹，放好后进相应目录里再 moveDrawings 移到自建文件夹。音频区下面还有一个「音色」子文件夹专门放音色包：音色包是一个文件（document kind=voicepack，素材管理里类型算音频、行上写音色包），在音频区选中一段本人/家人说话的声音、勾了声音本人同意，几秒就提取好直接进这个子文件夹永久保存（包里封着处理过的参考声、量出的音高特征和同意记录），原声删了也能用；念文字直接选一个音色包（getAudioState 的 voice_packs/selected_voice_pack_id，selectVoicePack 选取，requestVoicePackSpeech 念），不用每次从音频文件提取。音色包落在临时文件夹时，一键放到相应的目录会把它转回音频区的音色子文件夹。制作只要几秒，慢的是云机合成（第一次装工具可能好一会儿）；绝不拿通用语音变调冒充包里的音色，不得冒充别人。' +
+  '用户在聊天里说改耳机支架形状时，Sunny 按以往的参数化模型改出新 STL，换算成场景坐标（Y 向上、1 格=10mm、居中、最低点 y=0）的 positions+indices，以 model.kind=mesh 写回（name 写清版本），或按用户意思只改 voxels；不要假装改了内置模型本身。' +
+  '四个区都有「清空并恢复默认」：用户两步确认后，旧内容不是马上删掉：keepInTempBeforeReset 先把当前非空的那一幅/那一场景整幅原样放进素材管理临时文件夹（标题图层/帧/场景标签收藏撤销历史都跟着，保留期限从这一刻起算、默认 7 天后没移走才自动删除，移进其他文件夹按那个文件夹期限/自建默认永久、收藏豁免；存不上就不清空），保存成功才另开空白新作品一键清掉全部内容（涂画全部图层底图笔迹不用逐层清、像素2D全部帧和图层、像素3D/3D 同一场景的方块平滑版原模型物体线条一起，素材管理别的作品不动），尺寸按那台设备当时画布区的大小重新定——涂画是画布区实际像素（含屏幕像素密度、封顶 2700×3300，所以大屏上可以是横纸、origin 回到 0,0、只有一个图层 1），像素2D 按短边取 16..96 格一帧一层，3D 空间长宽高同数 32..64 格；空区第一次使用也这样初始化。新空白是普通内容修改：自动保存、跨设备同步，撤销也能退回清空前，但独立找回靠临时文件夹里那份旧作品，继续画新的不会盖掉它。Sunny 读到既不是出厂默认、也不是扩充出来的尺寸时不要当成错误、更不要缩回默认，写回原样保留。' +
+  '临时文件夹就是垃圾桶：用户在任何区点删除整份内容（照片、录音/音频、实时帧，或在素材管理删涂画/像素/3D/AI图/视频等任何作品），都不是马上销毁，而是整份原样放进素材管理的系统临时文件夹、标上已删除（trashed_at），从自己那个区的列表里消失；临时文件夹默认 7 天，期限从点删除那一刻起算，7 天里没找回、没提到其他文件夹，每日清理才真正自动删除（期限在设置里改过就按实际天数，正在垫在涂画底图层里的原图先不自动删）。比如拍了一张觉得不合适删掉，后面拍的还不如第一张，就去素材管理临时文件夹把标着已删除的那张点开找回——点开、移到其他文件夹或收藏都算找回，移进自建文件夹默认永久。Sunny 在聊天里被请来删东西也走 deleteDrawing/deleteMany（进垃圾桶），找回用 restoreDrawings 或直接打开；只有用户明说彻底删掉才用 deleteForever（也只能删已经在垃圾桶里的）；素材管理顶部「临时文件夹 · 期限」按钮旁边有「清空临时文件夹中的内容」，全部清空和勾选后选择性永久删除都先 previewEmptyTempFolder（选择性传 ids）写清数量和大小、用户确认后才 emptyTempFolder 永久删除确认的临时内容，「管理临时文件夹中的内容」按钮里勾选后只一键按区放进相应目录或选择性永久删除、不选自建文件夹，进相应目录后再移到自建文件夹（已删除、没点删除的和其中收藏都算），正在打开/使用/处理中的和被保留作品或其撤销记录引用的原图留下，其他文件夹不动，Sunny 不能跳过预览确认自己清空。画布里面的橡皮、删选区/图层/方块是编辑，靠撤销找回，不进垃圾桶；实时帧滚动顶掉最旧的、视频新版覆盖旧版这类自动轮换也不是用户点删除，照旧。' +
+  '素材管理有九个与内容标签区一一对应的系统默认文件夹（kind=default，永久保存、不自动删除，名字不改、不能删，可以建子文件夹）：涂画、像素2D、3D、像素3D、AI图、照片区、视频区、音频区、实时视频区；area 分别是 sketch/pixel/three/pixel3d/image/photo/video/audio/liveframe。新建和删掉的内容仍先按原规矩进临时文件夹，不会自己乱搬已有作品；「管理临时文件夹中的内容」里勾选后点「一键放到相应的目录」，或 Sunny 被明确请来归位时用 moveDrawingsToDefaultFolders，就按每份内容现在的区分别转进对应默认文件夹（3D 场景按现在显示的是平滑 3D 还是像素3D），已删除的转出去就是找回；这个按钮里不选自建文件夹，放好后进相应目录里再 moveDrawings 移到自建文件夹。音频区下面还有一个「音色」子文件夹专门放音色包：音色包是一个文件（document kind=voicepack，素材管理里类型算音频、行上写音色包），在音频区选中一段本人/家人说话的声音、勾了声音本人同意，几秒就提取好直接进这个子文件夹永久保存（包里封着处理过的参考声、量出的音高特征和同意记录），原声删了也能用；念文字直接选一个音色包（getAudioState 的 voice_packs/selected_voice_pack_id，selectVoicePack 选取，requestVoicePackSpeech 念），不用每次从音频文件提取。音色包落在临时文件夹时，一键放到相应的目录会把它转回音频区的音色子文件夹。制作只要几秒，慢的是云机合成（第一次装工具可能好一会儿）；绝不拿通用语音变调冒充包里的音色，不得冒充别人。' +
   '导出在画板里做：STL/3MF 打印（最长边毫米可调）、GLB/OBJ 游戏（1 格=1 米）。' +
   'AI 图: {"kind":"image","ai":true,"prompt":"...","style":"...","size":"..."}，图片在 imageUrl；每条生成历史都是生成的内容和当时的提示词一起，点选历史不用弹窗：覆盖前当前提示词/风格/尺寸/图片先自动放进临时文件夹成一条 AI 历史（还没生成过的修改也在，本来原样在临时文件夹不重复存），再直接换成点选的，默认 7 天内能选回来。AI图和涂画是单向联动开关（board_state.ai_link，和照片联动默认都关着、涂画联动在照片区和 AI图之间二选一，打开一个另一个自动关闭并在界面说明，getAiState/心跳里是 ai_link，setAiLink 拨它）：因为有提示词，只从 AI图把内容导到涂画区，涂画永不反过来改 AI图/提示词/历史；AI区联动开关那里可选图层（board_state.ai_link_layer_id，null=默认底图、最底下，setAiLinkLayer；选已有图层只换选中的那个图层，其他图层包括底图都保留不动，描摹把所选层调半透明）。联动不需要确认、不弹窗：联动只换选中的那个图层，其他图层包括底图都保留不动；选中图层原来有内容，只把那一层旧内容单独放进临时文件夹（默认 7 天），不把整幅涂画扔进临时文件夹，原作品点撤销也能退回联动前。这样可以在底图之上再放 AI图。' +
   '视频: {"kind":"video","prompt":"动作提示词","status":"pending|done|failed"}，由当前画作生成，结果在「素材管理」里播放。' +
   '照片: {"kind":"photo","width":0,"height":0,"originalName":"...","originalFormat":"JPG","storedFormat":"JPEG","editLog":["旋转 90°"],"sunnyRequest":"...","sunnyStatus":"idle|pending|failed"}；' +
-  '照片和涂画有一个看得见的联动开关（board_state.photo_link，只放在照片区、涂画区不放联动开关，和 AI 联动默认都关着、二选一，getPhotoState/心跳里是 photo_link，setPhotoLink 拨它）：关着时拍照、上传、打开别的照片、改照片都不会动涂画——以前底图层直接指着照片 id、照片原地改了涂画会跟着变（页面缓存着所以常常重开才看得见），现在改照片之前服务端先把垫着这张的涂画换成冻结副本。照片区联动开关那里可选图层（board_state.photo_link_layer_id，null=默认底图、最底下，setPhotoLinkLayer；选已有图层只换选中的那个图层，其他图层包括底图都保留不动，描摹把所选层调半透明）。开着时当前照片会导到所选图层（图层带 photoLink:true，写回涂画必须原样保留这个标记和那一层），新拍/上传/打开的、实时帧放进照片区的、Muse 改好的新版也一样；联动不需要确认、不弹窗（后台改图也一样）：只换选中的那个图层，其他图层包括底图都保留不动。改已经在所选图层里的同一张，那一层跟着变（笔画不动，不会每笔存一份历史或每笔弹框）。照片区不重复放画线/文字工具：画线、形状、文字、橡皮在涂画区做，笔画留在涂画图层、不写回照片原图；照片区只留裁剪、旋转、翻转、马赛克、局部模糊和调色。新照片换掉选中图层原来的内容时，只把那一层旧内容单独放进素材管理临时文件夹（标题带图层名和「联动前」，照片冻结，期限从这一刻起算默认 7 天），不把整幅涂画扔进临时文件夹；其他图层包括底图都留在原作品里，原作品点撤销也能退回，提到其他文件夹或收藏长留。Muse 不要绕过开关自己把照片塞进涂画：开关关着就只改用户说的那一边。' +
-  '照片的当前样子以图片本身为准（手动编辑已烘焙进当前图并实时自动保存），Muse 用 getCurrentPhoto(includeImage:true) 读当前图和编辑状态，改完用 saveSunnyPhoto 写回新版。照片区有照片时照片在内容最上面，它下面就是针对这张照片的提示词框（document.sunnyRequest，getCurrentPhoto 也单独带 prompt）：用户在框里打字会自动保存，Muse 在聊天里被请来放一句进去、或改用户写的那句时，用 setPhotoPrompt 写同一个框（只改文字、不开始改图），用户几秒内能在框里看到、也能接着改；要真正按这句改图，再读图改好用 saveSunnyPhoto 写回（或用户点「让 Muse 按这句改」）。';
+  '照片和涂画有一个看得见的联动开关（board_state.photo_link，只放在照片区、涂画区不放联动开关，和 AI 联动默认都关着、二选一，getPhotoState/心跳里是 photo_link，setPhotoLink 拨它）：关着时拍照、上传、打开别的照片、改照片都不会动涂画——以前底图层直接指着照片 id、照片原地改了涂画会跟着变（页面缓存着所以常常重开才看得见），现在改照片之前服务端先把垫着这张的涂画换成冻结副本。照片区联动开关那里可选图层（board_state.photo_link_layer_id，null=默认底图、最底下，setPhotoLinkLayer；选已有图层只换选中的那个图层，其他图层包括底图都保留不动，描摹把所选层调半透明）。开着时当前照片会导到所选图层（图层带 photoLink:true，写回涂画必须原样保留这个标记和那一层），新拍/上传/打开的、实时帧放进照片区的、Sunny 改好的新版也一样；联动不需要确认、不弹窗（后台改图也一样）：只换选中的那个图层，其他图层包括底图都保留不动。改已经在所选图层里的同一张，那一层跟着变（笔画不动，不会每笔存一份历史或每笔弹框）。照片区不重复放画线/文字工具：画线、形状、文字、橡皮在涂画区做，笔画留在涂画图层、不写回照片原图；照片区只留裁剪、旋转、翻转、马赛克、局部模糊和调色。新照片换掉选中图层原来的内容时，只把那一层旧内容单独放进素材管理临时文件夹（标题带图层名和「联动前」，照片冻结，期限从这一刻起算默认 7 天），不把整幅涂画扔进临时文件夹；其他图层包括底图都留在原作品里，原作品点撤销也能退回，提到其他文件夹或收藏长留。Sunny 不要绕过开关自己把照片塞进涂画：开关关着就只改用户说的那一边。' +
+  '照片的当前样子以图片本身为准（手动编辑已烘焙进当前图并实时自动保存），Sunny 用 getCurrentPhoto(includeImage:true) 读当前图和编辑状态，改完用 saveSunnyPhoto 写回新版。照片区有照片时照片在内容最上面，它下面就是针对这张照片的提示词框（document.sunnyRequest，getCurrentPhoto 也单独带 prompt）：用户在框里打字会自动保存，Muse 在聊天里被请来放一句进去、或改用户写的那句时，用 setPhotoPrompt 写同一个框（只改文字、不开始改图），用户几秒内能在框里看到、也能接着改；要真正按这句改图，再读图改好用 saveSunnyPhoto 写回（或用户点「让 Muse 按这句改」）。';
 
 type Row = typeof schema.drawings.$inferSelect;
 type Mode = "sketch" | "pixel" | "three";
@@ -1892,7 +1898,7 @@ function folderSummary(row: FolderRow) {
 // screen that is behind fetches the newer document (never its tab, its
 // pan/zoom or its 3D camera — those are the screen's own). The device
 // list is only about screens: which are open, where each is looking, and
-// which one Muse is discussing / landing new versions on.
+// which one Sunny is discussing / landing new versions on.
 type DeviceRow = typeof schema.boardDevices.$inferSelect;
 // A heartbeat every two seconds while the board is open; a hidden tab is
 // throttled to about one a minute, so the window covers that too. Past it
@@ -1908,9 +1914,9 @@ const DEVICE_PARAMS_TTL_MS = 24 * 3_600_000;
 const DEVICE_ROW_TTL_MS = 90 * 24 * 3_600_000;
 const DEVICE_GUIDANCE =
   "默认规则：用户手动选了操控设备就听手动的；没手动选时，默认是同时打开语音聊天、也打开小卓画板的那台。" +
-  "画板页面拿不到 Muse 语音聊天开在哪台的信号，所以 Muse 知道当前语音聊天在哪台设备上时，要按名称/类型/屏幕在 devices 里认出同一台（在线的），调用 setVoiceChatDevice 标记它；认不出、或有几台同类分不清，就问用户是哪台，不要猜。" +
+  "画板页面拿不到 Muse 语音聊天开在哪台的信号，所以 Sunny 知道当前语音聊天在哪台设备上时，要按名称/类型/屏幕在 devices 里认出同一台（在线的），调用 setVoiceChatDevice 标记它；认不出、或有几台同类分不清，就问用户是哪台，不要猜。" +
   "说话的设备没打开画板时（比如对着手机说话、画板只在电脑或 iPad 上），从在线设备里按用户说的选一台，调用 setControlDevice；只有一台在线时它就是默认的。" +
-  "内容是云端同一份、各台自动同步（涂画/像素2D/像素3D/3D/AI图/照片/视频/音频都一样），选设备不分内容：它决定讨论以哪台当前标签页为准、Muse 写回的新版本在哪台自动打开显示，其他台内容照样更新但不被带去别的标签页。" +
+  "内容是云端同一份、各台自动同步（涂画/像素2D/像素3D/3D/AI图/照片/视频/音频都一样），选设备不分内容：它决定讨论以哪台当前标签页为准、Sunny 写回的新版本在哪台自动打开显示，其他台内容照样更新但不被带去别的标签页。" +
   "devices 只列在线的（约一分半没心跳自动移出，名字和它自己的视角还记着）；手动选的那台离线时临时按自动规则回退、它回来再恢复手动的，control.manual_name 还会告诉你选的是哪台。" +
   "每台的标签页、涂画/像素2D 平移缩放、3D 视角和左下角坐标字号是临时显示参数，按设备分别存在服务端（views）、不写进作品本身，互不覆盖，离线满一天自动过期清理（只留设备名字），不影响任何 2D/3D/照片内容；没有跟随模式，不要把一台的视角套到另一台。" +
   "两台同时改同一幅以最新保存为准，被顶掉的那一版服务端会塞进撤销历史，点撤销能找回来。" +
@@ -1962,7 +1968,7 @@ const syncMetaSchema = z.object({
 const deviceControlSchema = z.object({
   server_now: z.string(),
   devices: z.array(deviceSchema),
-  // The selected screen's live interface, lifted out so Muse can read
+  // The selected screen's live interface, lifted out so Sunny can read
   // where the user is without searching the device list first.
   current_interface: deviceSchema.nullable(),
   control: z.object({
@@ -2052,13 +2058,13 @@ async function deviceControlState(ctx: Ctx): Promise<z.infer<typeof deviceContro
   const voiceFresh = board.voiceDeviceAt != null && now - board.voiceDeviceAt.getTime() <= VOICE_FRESH_MS;
   const voice = voiceFresh ? all.find((d) => d.id === board.voiceDeviceId) ?? null : null;
   // 最近操作 only breaks the tie when nobody has said where the voice chat
-  // is; the guidance tells Muse to mark the voice device instead of
+  // is; the guidance tells Sunny to mark the voice device instead of
   // trusting this guess when it knows better.
   const recent = [...online].sort((a, b) =>
     Number(b.visible) - Number(a.visible)
     || (b.last_interaction_at ?? "").localeCompare(a.last_interaction_at ?? "")
     || b.last_seen_at.localeCompare(a.last_seen_at))[0] ?? null;
-  // A hand-picked screen that went offline does not leave Muse talking
+  // A hand-picked screen that went offline does not leave Sunny talking
   // to nobody: the automatic rule takes over until it comes back, and the
   // hand-picked choice itself is kept, not erased.
   const chosen = manual?.online
@@ -2575,6 +2581,66 @@ async function removeFolderTree(ctx: Ctx, id: number): Promise<number[]> {
   return trashed;
 }
 
+/** The original a compact write-back builds on, checked to be the same
+ *  kind of work so a wrong id fails loudly instead of filing the new
+ *  version in some other work's folder. */
+async function compactSource(ctx: Ctx, sourceId: number | null | undefined, kind: Mode, label: string): Promise<Row | null> {
+  if (sourceId == null) return null;
+  const row = await drawingById(ctx, sourceId);
+  if (!row) throw new Error(`sourceId ${sourceId} 指向的原作没找到；不传 sourceId 就是一幅全新的，进临时文件夹`);
+  if (modeOf(row.document) !== kind) {
+    throw new Error(`sourceId ${sourceId} 指向的不是${label}（是 ${modeOf(row.document)}）；传${label}原作的 id，或者不传 sourceId 新建一幅`);
+  }
+  return row;
+}
+
+/** A compact write-back saves exactly like savePolishedDrawing: a new
+ *  Sunny version, the original untouched, in the original's folder (the
+ *  临时文件夹 when there is no original), synced to every device and
+ *  opened on the control device in its own tab. */
+async function saveCompactVersion(
+  ctx: Ctx,
+  args: { title: string; source: Row | null; document: string; note: string; mode: Mode },
+): Promise<number> {
+  const db = ctx.db<typeof schema>();
+  const now = new Date();
+  const [inserted] = await db
+    .insert(schema.drawings)
+    .values({
+      title: args.title,
+      document: args.document,
+      origin: "sunny",
+      sourceId: args.source?.id ?? null,
+      ...(await placeForNewWork(ctx, args.source)),
+      note: args.note,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .returning({ id: schema.drawings.id });
+  if (!inserted) throw new Error("写回失败，请再试一次");
+  await rememberOpen(ctx, args.mode, inserted.id, true);
+  ctx.invalidateQueries();
+  return inserted.id;
+}
+
+/** The 3D scene a compact voxel/model write-back builds on: the
+ *  source's own document (space, objects, lines, model, smooth, 联动
+ *  switch all preserved unless the call replaces them), or a fresh
+ *  default scene when there is no source. */
+function threeBaseDoc(source: Row | null): Record<string, unknown> {
+  if (source) {
+    try {
+      const parsed = JSON.parse(source.document) as Record<string, unknown>;
+      if (parsed.kind === "three") return parsed;
+    } catch { /* fall through to a fresh scene */ }
+  }
+  return {
+    kind: "three", space: { width: 32, depth: 32, height: 32 },
+    voxels: [], objects: [], lines: [], view: "voxel",
+    model: null, smooth: null, syncViews: true, syncPending: null, voxelsFromModel: false,
+  };
+}
+
 export const Actions = {
   getBoardState: defineAction({
     description: "取出画板当前状态：涂画、像素画和 3D 各自打开的那幅（含自动保存的草稿）和当前模式；打开小卓画板时靠它恢复。",
@@ -2756,7 +2822,7 @@ export const Actions = {
   }),
 
   getDeviceControl: defineAction({
-    description: "Muse 每次讨论或操控小卓画板前先调用：列出同一 Muse 账号现在在线打开着小卓画板的设备（约一分半没心跳自动移出；名称类型浏览器屏幕、每台自己当前标签页 area/中文 area_label、打开的作品 id/标题和它自己的平移缩放/3D 视角 views），并直接给 current_interface——当前选中设备现在停在哪个标签页、正在操作什么界面和作品、是否可见、视角和最近操作时间（约每2秒心跳、切标签立即更新）——还有当前操控设备 control（device_id 和来源 source）和云端各区最新版本，guidance 里写清默认规则。默认操控设备是同时打开语音聊天、也打开小卓画板的那台；用户手动选了就听手动的；跟 Muse 说话的设备没打开画板时，从在线列表里选一台操控（比如对着手机说话、操控电脑或 iPad 上的画板）。内容云端同一份、各台自动同步，各台标签页和视角可以不同。",
+    description: "Sunny 每次讨论或操控小卓画板前先调用：列出同一 Muse 账号现在在线打开着小卓画板的设备（约一分半没心跳自动移出；名称类型浏览器屏幕、每台自己当前标签页 area/中文 area_label、打开的作品 id/标题和它自己的平移缩放/3D 视角 views），并直接给 current_interface——当前选中设备现在停在哪个标签页、正在操作什么界面和作品、是否可见、视角和最近操作时间（约每2秒心跳、切标签立即更新）——还有当前操控设备 control（device_id 和来源 source）和云端各区最新版本，guidance 里写清默认规则。默认操控设备是同时打开语音聊天、也打开小卓画板的那台；用户手动选了就听手动的；跟 Sunny 说话的设备没打开画板时，从在线列表里选一台操控（比如对着手机说话、操控电脑或 iPad 上的画板）。内容云端同一份、各台自动同步，各台标签页和视角可以不同。",
     request: z.object({}),
     response: deviceControlSchema,
     async handler(ctx) {
@@ -2765,7 +2831,7 @@ export const Actions = {
   }),
 
   setControlDevice: defineAction({
-    description: "手动选定当前操控设备（多选一，deviceId 填 getDeviceControl 列表里的设备 id；填 null 回到自动，自动默认是同时打开语音聊天、也打开小卓画板的那台，只有一台在线就是那台）。用户说「操控电脑」「讨论 iPad 上那幅」「手机说话、你改电脑上的」时 Muse 调用它；画板设置里用户自己点选也走它。内容各台照样同步，选中的那台决定讨论的标签页和 Muse 新版本在哪台自动打开。",
+    description: "手动选定当前操控设备（多选一，deviceId 填 getDeviceControl 列表里的设备 id；填 null 回到自动，自动默认是同时打开语音聊天、也打开小卓画板的那台，只有一台在线就是那台）。用户说「操控电脑」「讨论 iPad 上那幅」「手机说话、你改电脑上的」时 Sunny 调用它；画板设置里用户自己点选也走它。内容各台照样同步，选中的那台决定讨论的标签页和 Sunny 新版本在哪台自动打开。",
     request: z.object({ deviceId: z.string().trim().min(8).max(80).nullable() }),
     response: deviceControlSchema,
     async handler(ctx, args) {
@@ -2779,7 +2845,7 @@ export const Actions = {
   }),
 
   setVoiceChatDevice: defineAction({
-    description: "标记语音聊天现在在哪台设备上（deviceId 填 getDeviceControl 里同一台在线设备的 id，null 清掉）。画板页面拿不到 Muse 麦克风开在哪台的信号，Muse 知道当前语音聊天在哪台时调用它认领，自动默认就操控这台（前提是它也打开着小卓画板）；认不出或几台同类分不清先问用户，不要猜。用户在画板设置里点「语音聊天在这台」也走它。",
+    description: "标记语音聊天现在在哪台设备上（deviceId 填 getDeviceControl 里同一台在线设备的 id，null 清掉）。画板页面拿不到 Muse 麦克风开在哪台的信号，Sunny 知道当前语音聊天在哪台时调用它认领，自动默认就操控这台（前提是它也打开着小卓画板）；认不出或几台同类分不清先问用户，不要猜。用户在画板设置里点「语音聊天在这台」也走它。",
     request: z.object({ deviceId: z.string().trim().min(8).max(80).nullable() }),
     response: deviceControlSchema,
     async handler(ctx, args) {
@@ -2793,7 +2859,7 @@ export const Actions = {
   }),
 
   renameBoardDevice: defineAction({
-    description: "给一台打开过小卓画板的设备改名（比如「红米手机」「Mac mini」「iPad Pro」，空名字恢复自动认的名字），这样设备列表里几台同类的也分得清，Muse 按名字选操控设备不会选错。",
+    description: "给一台打开过小卓画板的设备改名（比如「红米手机」「Mac mini」「iPad Pro」，空名字恢复自动认的名字），这样设备列表里几台同类的也分得清，Sunny 按名字选操控设备不会选错。",
     request: z.object({
       deviceId: z.string().trim().min(8).max(80),
       name: z.string().trim().max(30),
@@ -2811,7 +2877,7 @@ export const Actions = {
   }),
 
   autosaveDrawing: defineAction({
-    description: "自动保存草稿：每一笔和每个改画板的操作（清空、撤销/重做、橡皮、形状文字、像素格与填充对称图层帧、3D 增删改）约 120ms 后只传精简数据存进空间数据，空画布也存并去掉旧缩略图，目标 1 秒内完成、失败重试；Muse 随时能用 getLatestDrawing 看到最新状态。缩略图紧接着由 updateThumbnail 补。",
+    description: "自动保存草稿：每一笔和每个改画板的操作（清空、撤销/重做、橡皮、形状文字、像素格与填充对称图层帧、3D 增删改）约 120ms 后只传精简数据存进空间数据，空画布也存并去掉旧缩略图，目标 1 秒内完成、失败重试；Sunny 随时能用 getLatestDrawing 看到最新状态。缩略图紧接着由 updateThumbnail 补。",
     request: z.object({
       id: z.number().int().positive().nullable(),
       mode: z.enum(["sketch", "pixel", "three"]),
@@ -2831,7 +2897,7 @@ export const Actions = {
       let existing: Row | null = null;
       if (id != null) {
         existing = await drawingById(ctx, id);
-        // Editing Muse's version autosaves as the user's own copy, never over it.
+        // Editing Sunny's version autosaves as the user's own copy, never over it.
         if (!existing || existing.origin === "sunny" || modeOf(existing.document) !== args.mode) id = null;
       }
       if (id == null) {
@@ -2922,7 +2988,7 @@ export const Actions = {
   }),
 
   listDrawings: defineAction({
-    description: "列出素材管理里全部作品（最近修改的在前，含自动保存的草稿），含类型（涂画/像素2D/像素3D/3D/AI图/照片/视频/音频）、所在文件夹、标签、收藏、尺寸和预览；trashed_at 不为空的是用户点了删除、正在临时文件夹这个垃圾桶里的（默认 7 天内能找回，之后每日清理才真删），Muse 找被删掉的照片等也在这里认。",
+    description: "列出素材管理里全部作品（最近修改的在前，含自动保存的草稿），含类型（涂画/像素2D/像素3D/3D/AI图/照片/视频/音频）、所在文件夹、标签、收藏、尺寸和预览；trashed_at 不为空的是用户点了删除、正在临时文件夹这个垃圾桶里的（默认 7 天内能找回，之后每日清理才真删），Sunny 找被删掉的照片等也在这里认。",
     request: z.object({}),
     response: z.object({
       drawings: z.array(
@@ -2985,7 +3051,7 @@ export const Actions = {
   }),
 
   getDrawing: defineAction({
-    description: "按 id 取出一幅画作的完整可还原数据（笔画/像素 document、格式说明、标题、时间、模式与尺寸），Muse 靠它看懂并润色。",
+    description: "按 id 取出一幅画作的完整可还原数据（笔画/像素 document、格式说明、标题、时间、模式与尺寸），Sunny 靠它看懂并润色。",
     request: z.object({ id: z.number().int().positive() }),
     response: z.object({ drawing: fullDrawingSchema.nullable() }),
     async handler(ctx, args) {
@@ -2995,7 +3061,7 @@ export const Actions = {
   }),
 
   getLatestDrawing: defineAction({
-    description: "取出画板上当前的最新画作（自动保存实时同步，含草稿、涂画图层与当前层、像素帧图层和 3D 场景，format 里写清图层结构和写回规则）；多台设备时以当前操控设备停的标签页为准（先 getDeviceControl 确认操控哪台，内容各台同一份）。用户一边画一边聊天、或在聊天里请 Muse 润色时，Muse 直接调用它看最新状态，不需要用户点发送。",
+    description: "取出画板上当前的最新画作（自动保存实时同步，含草稿、涂画图层与当前层、像素帧图层和 3D 场景，format 里写清图层结构和写回规则）；多台设备时以当前操控设备停的标签页为准（先 getDeviceControl 确认操控哪台，内容各台同一份）。用户一边画一边聊天、或在聊天里请 Sunny 润色时，Sunny 直接调用它看最新状态，不需要用户点发送。",
     request: z.object({ onlySent: z.boolean().default(false) }),
     response: z.object({ drawing: fullDrawingSchema.nullable() }),
     async handler(ctx, args) {
@@ -3048,7 +3114,7 @@ export const Actions = {
       let existing: Row | null = null;
       if (id != null) {
         existing = await drawingById(ctx, id);
-        // Never overwrite Muse's version in place; editing it saves a copy.
+        // Never overwrite Sunny's version in place; editing it saves a copy.
         if (!existing || existing.origin === "sunny") id = null;
       }
       if (id == null) {
@@ -3083,7 +3149,7 @@ export const Actions = {
 
 
   savePolishedDrawing: defineAction({
-    description: "Muse 在聊天里被请来润色后，把改后版写回小卓画板：sourceId 填原画 id，必须给同种可编辑 document（涂画 layers+currentLayer，保留扩充尺寸和图层、只改指定层 / 像素当前 size+frames+cells / 3D 当前 space+voxels+objects+lines），可再附 PNG（pngBase64）；改后版留在原画的文件夹里，原画不动；内容各台设备自动同步，并在当前操控设备上自动打开显示（先用 getDeviceControl 确认操控的是哪台），其他台不被带去别的标签页。",
+    description: "Sunny 在聊天里被请来润色后，把改后版写回小卓画板（整幅新像素画/涂画/方块场景/参数模型优先用 savePixelArtCompact/saveSketchCompact/saveVoxelSceneCompact/saveModelCompact 一次传紧凑数据，不要逐格逐点逐方块逐网格数字写 document；这里适合保留帧图层结构、底图、已有网格的改动）：sourceId 填原画 id，必须给同种可编辑 document（涂画 layers+currentLayer，保留扩充尺寸和图层、只改指定层 / 像素当前 size+frames+cells / 3D 当前 space+voxels+objects+lines），可再附 PNG（pngBase64）；改后版留在原画的文件夹里，原画不动；内容各台设备自动同步，并在当前操控设备上自动打开显示（先用 getDeviceControl 确认操控的是哪台），其他台不被带去别的标签页。",
     request: z.object({
       sourceId: z.number().int().positive().nullable().optional(),
       title: z.string().trim().min(1).max(80),
@@ -3144,7 +3210,7 @@ export const Actions = {
         const next = JSON.parse(document) as Record<string, unknown>;
         const before = JSON.parse(source.document) as Record<string, unknown>;
         // A layered drawing can never be flattened by a write-back that
-        // forgot the layers; Muse gets a clear error and can retry.
+        // forgot the layers; Sunny gets a clear error and can retry.
         if (Array.isArray(before.layers) && before.layers.length && !Array.isArray(next.layers)) {
           throw new Error("原画有图层，写回必须保留 layers 和 currentLayer，只改用户指定的那一层（没指定就只改当前层），不能只给顶层 shapes");
         }
@@ -3206,8 +3272,250 @@ export const Actions = {
     },
   }),
 
+  savePixelArtCompact: defineAction({
+    description: "Sunny 把一整幅像素2D一次传进画板（整幅新像素画用这个，不要再把 1024 格颜色逐个写进 savePolishedDrawing 的 document，那样慢还容易超输出限失败）：只传 title、size（如 32，16..192）、palette（单字符到 #rrggbb 的映射，如 {\"G\":\"#3aa655\",\"K\":\"#222222\"}）和 rows（size 行字符串、每行 size 个字符，字符按 palette 上色，'.' 和 palette 里没定义的字符是透明；rows 也可以是一个带换行的整字符串）。32×32 整幅只有约 1KB，服务端展开成完整像素 document（一帧一层，顶层 cells 与图层一致）。例：size:16, palette:{\"G\":\"#3aa655\"}, rows:[\"................\",\".....GGGG.......\", …共 16 行、每行 16 字符]。sourceId 可选（像素2D原画 id）：给了新版留在原画文件夹、原画不动；不给进临时文件夹。各设备同步，在当前操控设备自动打开像素2D显示。改已有多帧多图层像素画的某一帧某一层，仍用 savePolishedDrawing 保留帧和图层结构。",
+    request: z.object({
+      title: z.string().trim().min(1, "先给这幅像素画起个名字").max(80),
+      sourceId: z.number().int().positive().nullable().optional(),
+      note: z.string().trim().max(500).optional(),
+      size: z.number().int("size 须是整数格数，如 32").min(16, "size 最小 16 格").max(192, "size 最大 192 格"),
+      palette: pixelPaletteSchema,
+      rows: pixelRowsSchema,
+    }),
+    response: z.object({ id: z.number(), size: z.number(), painted_cells: z.number() }),
+    async handler(ctx, args) {
+      const source = await compactSource(ctx, args.sourceId, "pixel", "像素2D");
+      const { cells, painted } = expandPixelArt(args.size, args.palette, args.rows);
+      const document = pixelDocument(args.size, cells);
+      checkEditableDocument(document, "pixel");
+      const id = await saveCompactVersion(ctx, {
+        title: args.title, source, document, mode: "pixel",
+        note: args.note || `整幅像素画一次传进来：${args.size}×${args.size} 格，${painted} 格有颜色。`,
+      });
+      return { id, size: args.size, painted_cells: painted };
+    },
+  }),
+
+  saveSketchCompact: defineAction({
+    description: "Sunny 把一整幅涂画一次传进画板（整幅新涂画用这个，不要把每条线的 pts 点列逐个写进 savePolishedDrawing 的 document）：shapes 是紧凑形状数组，坐标写 [x,y]（默认画纸 900×1500，左上 0,0）。path 用 SVG 路径子集字符串、服务端采样曲线：{t:\"path\",d:\"M 450 300 C 350 150 550 150 450 300 Z\",color:\"#e4572e\",w:8,fill:true}（M L H V C S Q T Z，大小写绝对/相对都行，fill 是填满闭合形状）；还有 points 点列 {t:\"points\",pts:[[x,y],…],color,w,fill,closed}、line/arrow/rect/ellipse {t,a:[x,y],b:[x,y],color,w,fill}、circle {t:\"circle\",at:[x,y],r,color,w,fill}、curve {t:\"curve\",a,c,b,color,w}、text {t:\"text\",at:[x,y],text,size,color}、eraser {t:\"eraser\",d,w}。mode:whole 整幅新画一层（不传 sourceId 时默认）；有 sourceId 时默认 append 把 shapes 加到原画当前层（layerId 可指定层），replaceLayer 只换那一层的笔画，其他图层、底图、画纸尺寸原样保留；whole 则整幅换成一层。width/height/originX/originY 可选，默认跟原画（无原画 900×1500、0,0）。新版、原画不动、留在原画文件夹（无 sourceId 进临时文件夹）、各设备同步、操控设备自动打开涂画。抓取、改底图层这类要保留图层细节的，仍用 savePolishedDrawing。",
+    request: z.object({
+      title: z.string().trim().min(1, "先给这幅画起个名字").max(80),
+      sourceId: z.number().int().positive().nullable().optional(),
+      note: z.string().trim().max(500).optional(),
+      mode: z.enum(["whole", "append", "replaceLayer"]).optional(),
+      layerId: z.string().max(64).optional(),
+      layerName: z.string().trim().min(1).max(24).optional(),
+      width: z.number().int().optional(),
+      height: z.number().int().optional(),
+      originX: z.number().int().optional(),
+      originY: z.number().int().optional(),
+      shapes: z.array(compactShapeSchema).min(1, "shapes 至少给一项").max(1000),
+    }),
+    response: z.object({ id: z.number(), shapes: z.number(), mode: z.string() }),
+    async handler(ctx, args) {
+      const source = await compactSource(ctx, args.sourceId, "sketch", "涂画");
+      const mode = args.mode ?? (source ? "append" : "whole");
+      if (mode !== "whole" && !source) {
+        throw new Error(`mode=${mode} 要传 sourceId（涂画原画 id）；整幅新画用 mode=whole 或不传 mode`);
+      }
+      const dims = (base: { width: number; height: number; originX: number; originY: number }) => {
+        const width = args.width ?? base.width;
+        const height = args.height ?? base.height;
+        const originX = args.originX ?? base.originX;
+        const originY = args.originY ?? base.originY;
+        if (!isIntIn(width, 300, 2700) || !isIntIn(height, 300, 3300) || !isIntIn(originX, -2000, 2000) || !isIntIn(originY, -2000, 2000)) {
+          throw new Error("画纸 width 须 300..2700、height 须 300..3300、originX/originY 须 -2000..2000（默认 900×1500、0,0）");
+        }
+        return { width, height, originX, originY };
+      };
+      let doc: Record<string, unknown>;
+      let expanded: Record<string, unknown>[];
+      if (mode === "whole") {
+        expanded = expandSketchShapes(args.shapes, 1);
+        const layer = {
+          id: layerUid(), name: args.layerName ?? "图层 1", visible: true, opacity: 1,
+          shapes: expanded, image: null,
+        };
+        doc = {
+          kind: "sketch", ...dims({ width: 900, height: 1500, originX: 0, originY: 0 }),
+          layers: [layer], currentLayer: layer.id, shapes: [], background: null,
+        };
+      } else {
+        const base = source ? sketchDocOf(source) : null;
+        if (!base) throw new Error("原画读不出来，没法往它的图层里加；换 mode=whole 整幅写回，或先 getLatestDrawing 看原画");
+        const target = args.layerId
+          ? base.layers.find((l) => l.id === args.layerId)
+          : base.layers.find((l) => l.id === base.currentLayer) ?? base.layers[base.layers.length - 1];
+        if (!target) {
+          throw new Error(`layerId「${args.layerId}」不在原画图层里（现有：${base.layers.map((l) => `${l.name}=${l.id}`).join("、")}）`);
+        }
+        const maxSeq = Math.max(0, ...base.layers.flatMap((l) =>
+          (Array.isArray(l.shapes) ? l.shapes : []).map((s) =>
+            s && typeof s === "object" && typeof (s as { seq?: unknown }).seq === "number"
+              ? (s as { seq: number }).seq : 0)));
+        expanded = expandSketchShapes(args.shapes, maxSeq + 1);
+        target.shapes = mode === "append"
+          ? [...(Array.isArray(target.shapes) ? target.shapes : []), ...expanded]
+          : expanded;
+        doc = { ...base, ...dims(base), currentLayer: target.id };
+      }
+      syncSketchCompat(doc);
+      const document = JSON.stringify(doc);
+      checkEditableDocument(document, "sketch");
+      const id = await saveCompactVersion(ctx, {
+        title: args.title, source, document, mode: "sketch",
+        note: args.note || `整幅涂画一次传进来：${expanded.length} 个形状（${mode === "whole" ? "整幅新画" : mode === "append" ? "加到原画一层" : "换掉原画一层"}）。`,
+      });
+      return { id, shapes: expanded.length, mode };
+    },
+  }),
+
+  saveVoxelSceneCompact: defineAction({
+    description: "Sunny 把一整个像素3D方块场景一次传进画板（整场景用这个，不要把 voxels 逐个方块写进 savePolishedDrawing 的 document）：三种紧凑写法可混用，后写的盖先写的同一格。fills 范围填充：{x:[-8,7],y:[0,0],z:[-8,7],block:\"grass\"} 一项就是一整片地板（x/y/z 是含两端的范围、单数就是一格，hollow:true 只留外壳省方块，erase:true 是挖掉，color:\"#rrggbb\" 纯色或 block 方块类型 grass/dirt/stone/log/planks/leaves/sand/brick/glass/snow/gold/diamond）。layers 按层字符图：palette 单字符到颜色或方块名（如 {\"G\":\"grass\",\"W\":\"#f2f2f2\"}），layers:[{y:1,rows:[\"..GG..\",\"GGGGGG\"],x0:-3,z0:-1}]，rows 每行沿 x、行序沿 z，'.'/空格/palette 没定义的字符是空，x0/z0 不传从空间左后角起。voxels 稀疏单块：[[x,y,z,\"#rrggbb\"或\"grass\"],…]。坐标 x -width/2..width/2-1、z 同理、y 0 向上，默认空间 32×32×32、space 可传 {width,depth,height} 扩（长宽偶数、最大 128）。mode:replace 整场景方块换成这次的（默认），add 加到原场景上（同格覆盖）；objects/lines 不传保留原场景的，传了就换。联动按原规矩：syncViews 开着就标 syncPending:\"smooth\"，切到 3D 时平滑版按新方块重算；关着只改像素3D，3D 的 model/smooth 原样不动。最多 6000 个方块。新版、原场景不动、留在原文件夹（无 sourceId 进临时文件夹）、各设备同步、操控设备自动打开像素3D。",
+    request: z.object({
+      title: z.string().trim().min(1, "先给这个场景起个名字").max(80),
+      sourceId: z.number().int().positive().nullable().optional(),
+      note: z.string().trim().max(500).optional(),
+      mode: z.enum(["replace", "add"]).optional(),
+      space: z.object({
+        width: z.number().int(), depth: z.number().int(), height: z.number().int(),
+      }).optional(),
+      palette: voxelPaletteSchema.optional(),
+      fills: z.array(voxelFillSchema).max(2000).optional(),
+      layers: z.array(voxelLayerSchema).max(256).optional(),
+      voxels: z.array(voxelTupleSchema).max(6000).optional(),
+      objects: z.array(z.object({
+        id: z.string().max(64).optional(),
+        type: z.enum(["box", "sphere", "cylinder"]),
+        x: z.number(), y: z.number(), z: z.number(),
+        scale: z.number().positive().max(20).optional(),
+        color: z.string().max(20),
+      })).max(40).optional(),
+      lines: z.array(z.object({
+        id: z.string().max(64).optional(),
+        color: z.string().max(20),
+        height: z.number().min(0).max(128).optional(),
+        points: z.array(z.union([
+          z.tuple([z.number(), z.number()]),
+          z.object({ x: z.number(), z: z.number() }),
+        ])).min(2).max(500),
+      })).max(40).optional(),
+    }),
+    response: z.object({ id: z.number(), voxels: z.number(), mode: z.string() }),
+    async handler(ctx, args) {
+      if (!args.fills?.length && !args.layers?.length && !args.voxels?.length) {
+        throw new Error("fills、layers、voxels 至少给一种：fills 范围填充、layers 按层字符图、voxels 稀疏单块");
+      }
+      const source = await compactSource(ctx, args.sourceId, "three", "像素3D/3D 场景");
+      const base = threeBaseDoc(source);
+      const space = args.space ? spaceOf(args.space) : spaceOf(base.space);
+      if (!space) {
+        throw new Error("space 须为 {width,depth,height}：默认 32×32×32，长宽为 32..128 的偶数、高 32..128");
+      }
+      const mode = args.mode ?? "replace";
+      const baseCells = new Map<string, CompactVoxel>();
+      if (mode === "add" && Array.isArray(base.voxels)) {
+        for (const raw of base.voxels) {
+          const v = raw as Partial<CompactVoxel> | null;
+          if (v && Number.isInteger(v.x) && Number.isInteger(v.y) && Number.isInteger(v.z) && typeof v.color === "string") {
+            baseCells.set(`${v.x},${v.y},${v.z}`, v as CompactVoxel);
+          }
+        }
+      }
+      const cells = expandVoxels({
+        space, palette: args.palette, fills: args.fills,
+        layers: args.layers, voxels: args.voxels, base: baseCells,
+      });
+      const syncViews = base.syncViews !== false;
+      const doc: Record<string, unknown> = {
+        ...base,
+        kind: "three",
+        space,
+        voxels: [...cells.values()],
+        objects: args.objects
+          ? args.objects.map((o) => ({ id: o.id ?? layerUid(), type: o.type, x: o.x, y: o.y, z: o.z, scale: o.scale ?? 1, color: o.color }))
+          : Array.isArray(base.objects) ? base.objects : [],
+        lines: args.lines
+          ? args.lines.map((l) => ({
+              id: l.id ?? layerUid(), color: l.color, height: l.height ?? 1,
+              points: l.points.map((p) => Array.isArray(p) ? { x: p[0], z: p[1] } : p),
+            }))
+          : Array.isArray(base.lines) ? base.lines : [],
+        view: "voxel",
+        syncViews,
+        // Linked: the smooth side is now stale and recomputes from the
+        // new blocks when 3D is opened. Unlinked: only the voxel side
+        // changed, model/smooth and any pending mark stay as they were.
+        syncPending: syncViews ? "smooth" : (base.syncPending ?? null),
+        voxelsFromModel: false,
+      };
+      const document = JSON.stringify(doc);
+      checkEditableDocument(document, "three");
+      const id = await saveCompactVersion(ctx, {
+        title: args.title, source, document, mode: "three",
+        note: args.note || `整个方块场景一次传进来：${cells.size} 个方块（${mode === "add" ? "加到原场景" : "整场景"}）。`,
+      });
+      return { id, voxels: cells.size, mode };
+    },
+  }),
+
+  saveModelCompact: defineAction({
+    description: "Sunny 把一个 3D 平滑模型一次传进画板（参数化模型用这个，不要把 mesh 的 positions/indices 逐个数字写进 savePolishedDrawing 的 document）：primitives 每项是一个零件，服务端展开成带逐顶点颜色的网格。{type:\"box\"|\"sphere\"|\"cylinder\"|\"cone\",at:[x,y,z]零件中心,size:[长,高,宽]（球/圆柱/圆锥的长宽是直径）,color:\"#rrggbb\",rotX/rotY/rotZ 度数可选,segments 圆的细分数可选默认 24}。例一只鸭子：身体 {type:\"sphere\",at:[0,3,0],size:[7,5,9],color:\"#ffd23e\"}、头 {type:\"sphere\",at:[0,6.5,3.5],size:[4.5,4.5,4.5],color:\"#ffd23e\"}、嘴 {type:\"box\",at:[0,6,6.2],size:[3,1,2],color:\"#f08c1e\"}、眼睛两颗小球。坐标和方块同一空间（默认 32×32×32，x/z -16..15、y 0 向上，1 格=1 个方块），模型最低点落在它该在的高度。name 是模型名（不传用 title）。原场景的 voxels/objects/lines/space 保留，联动开着且方块本来就是从模型体素化来的（或还没有方块）时标 syncPending:\"voxels\"，切到像素3D按新模型重新体素化；自己搭的方块绝不被模型覆盖，联动关着两边各改各的。新版、原场景不动、留在原文件夹（无 sourceId 进临时文件夹）、各设备同步、操控设备自动打开 3D 显示模型。导入的 STL、耳机支架这类已有网格仍用 savePolishedDrawing 写回。",
+    request: z.object({
+      title: z.string().trim().min(1, "先给这个模型起个名字").max(80),
+      sourceId: z.number().int().positive().nullable().optional(),
+      note: z.string().trim().max(500).optional(),
+      name: z.string().trim().min(1).max(60).optional(),
+      space: z.object({
+        width: z.number().int(), depth: z.number().int(), height: z.number().int(),
+      }).optional(),
+      primitives: z.array(primitiveSchema).min(1, "primitives 至少给一个零件").max(300),
+    }),
+    response: z.object({ id: z.number(), vertices: z.number(), triangles: z.number() }),
+    async handler(ctx, args) {
+      const source = await compactSource(ctx, args.sourceId, "three", "像素3D/3D 场景");
+      const base = threeBaseDoc(source);
+      const space = args.space ? spaceOf(args.space) : spaceOf(base.space);
+      if (!space) {
+        throw new Error("space 须为 {width,depth,height}：默认 32×32×32，长宽为 32..128 的偶数、高 32..128");
+      }
+      const built = buildPrimitiveMesh(args.primitives);
+      const syncViews = base.syncViews !== false;
+      const voxels = Array.isArray(base.voxels) ? base.voxels : [];
+      const doc: Record<string, unknown> = {
+        ...base,
+        kind: "three",
+        space,
+        voxels,
+        objects: Array.isArray(base.objects) ? base.objects : [],
+        lines: Array.isArray(base.lines) ? base.lines : [],
+        view: "model",
+        model: {
+          kind: "mesh",
+          name: args.name ?? args.title,
+          mesh: built.mesh,
+          x: 0, y: Math.max(0, Math.round(built.minY * 1000) / 1000), z: 0,
+          scale: 1, rotY: 0, tilt: false,
+          color: args.primitives[0]?.color.toLowerCase() ?? "#888888",
+        },
+        syncViews,
+        syncPending: syncViews && (base.voxelsFromModel === true || !voxels.length)
+          ? "voxels"
+          : (base.syncPending ?? null),
+        voxelsFromModel: base.voxelsFromModel === true,
+      };
+      const document = JSON.stringify(doc);
+      checkEditableDocument(document, "three");
+      const id = await saveCompactVersion(ctx, {
+        title: args.title, source, document, mode: "three",
+        note: args.note || `参数化模型一次传进来：${args.primitives.length} 个零件，展开成 ${built.triangles} 个三角面。`,
+      });
+      return { id, vertices: built.vertices, triangles: built.triangles };
+    },
+  }),
+
   addBlockWorldScene: defineAction({
-    description: "Muse 往像素3D当前场景加一整个方块世界：城堡（塔楼、城门、旗帜）、两边雪山和矿洞、瀑布河流小桥、史蒂夫/村民/苦力怕/僵尸/骷髅/末影人分开站、猪羊牛鸡、箱子工作台熔炉 TNT 床和农场，约两千多个方块（空心墙体，手机流畅）。先实时读当前场景：已有的方块原样保留不覆盖，联动关掉（syncViews:false），只改像素3D，3D 那边的 model/smooth/objects/lines 原样不动；写回成 Muse 新版本自动显示，原场景不动，撤销能回到加之前。已经加过就不再重复加。",
+    description: "Sunny 往像素3D当前场景加一整个方块世界：城堡（塔楼、城门、旗帜）、两边雪山和矿洞、瀑布河流小桥、史蒂夫/村民/苦力怕/僵尸/骷髅/末影人分开站、猪羊牛鸡、箱子工作台熔炉 TNT 床和农场，约两千多个方块（空心墙体，手机流畅）。先实时读当前场景：已有的方块原样保留不覆盖，联动关掉（syncViews:false），只改像素3D，3D 那边的 model/smooth/objects/lines 原样不动；写回成 Sunny 新版本自动显示，原场景不动，撤销能回到加之前。已经加过就不再重复加。",
     request: z.object({}),
     response: z.object({ id: z.number(), added: z.number(), total: z.number(), already: z.boolean() }),
     async handler(ctx) {
@@ -3496,7 +3804,7 @@ export const Actions = {
   }),
 
   transferDrawings: defineAction({
-    description: "执行素材管理勾选作品的复制或移动到选定的文件夹（folderId 为空是未分类）：复制是整份独立副本（内容、图片/视频/音频文件、标签、收藏、撤销历史都跟着，改副本不动原件），移动和复制的重名规矩一样——decisions 里每个重名的选 replace（目的地同名的旧文件先进临时文件夹垃圾桶、默认 7 天内能找回，再放新的）或 skip（不替换，这个不动），没给决定的重名一律不动。垃圾桶里已删除的移动/复制出去就是找回。Muse 在聊天里被请来复制/移动时也先 previewTransferDrawings，有重名先问用户是否替换，不要自己决定。",
+    description: "执行素材管理勾选作品的复制或移动到选定的文件夹（folderId 为空是未分类）：复制是整份独立副本（内容、图片/视频/音频文件、标签、收藏、撤销历史都跟着，改副本不动原件），移动和复制的重名规矩一样——decisions 里每个重名的选 replace（目的地同名的旧文件先进临时文件夹垃圾桶、默认 7 天内能找回，再放新的）或 skip（不替换，这个不动），没给决定的重名一律不动。垃圾桶里已删除的移动/复制出去就是找回。Sunny 在聊天里被请来复制/移动时也先 previewTransferDrawings，有重名先问用户是否替换，不要自己决定。",
     request: z.object({
       operation: z.enum(["copy", "move"]),
       ids: z.array(z.number().int().positive()).min(1).max(5000),
@@ -3580,7 +3888,7 @@ export const Actions = {
   }),
 
   transferFolder: defineAction({
-    description: "把一个文件夹连同子文件夹和里面的全部内容复制或移动到指定的目标文件夹（parentId 为空是最外层）：目标下面没有同名文件夹就整棵放过去（复制是独立副本，每个作品整份复制，垃圾桶里已删除的和还在生成的视频不复制；系统文件夹也能复制、副本是永久保存的自建文件夹）；已经有相同名称的子文件夹就把内容合并进去，同名子文件夹也一路合并，没有的子文件夹照样建/搬过去。合并时文件重名和勾选作品一个规矩：decisions 里每个重名的选 replace（旧文件先进临时文件夹垃圾桶、默认 7 天内能找回）或 skip（这个不动，移动时它留在原文件夹），没给决定的重名一律不动。Muse 被请来做时先 previewFolderTransfer，有重名先问用户是否替换。",
+    description: "把一个文件夹连同子文件夹和里面的全部内容复制或移动到指定的目标文件夹（parentId 为空是最外层）：目标下面没有同名文件夹就整棵放过去（复制是独立副本，每个作品整份复制，垃圾桶里已删除的和还在生成的视频不复制；系统文件夹也能复制、副本是永久保存的自建文件夹）；已经有相同名称的子文件夹就把内容合并进去，同名子文件夹也一路合并，没有的子文件夹照样建/搬过去。合并时文件重名和勾选作品一个规矩：decisions 里每个重名的选 replace（旧文件先进临时文件夹垃圾桶、默认 7 天内能找回）或 skip（这个不动，移动时它留在原文件夹），没给决定的重名一律不动。Sunny 被请来做时先 previewFolderTransfer，有重名先问用户是否替换。",
     request: z.object({
       operation: z.enum(["copy", "move"]),
       folderId: z.number().int().positive(),
@@ -3766,7 +4074,7 @@ export const Actions = {
   }),
 
   getAiState: defineAction({
-    description: "实时取出 AI 生成的当前提示词、风格、尺寸、当前图片、全部生成历史（每条都是生成的内容和当时的提示词一起，每次生成一张独立图片，重新生成不覆盖前面的）和 AI图→涂画单向联动开关 ai_link；用户聊天提需求时 Muse 先调用它看当前图和提示词。",
+    description: "实时取出 AI 生成的当前提示词、风格、尺寸、当前图片、全部生成历史（每条都是生成的内容和当时的提示词一起，每次生成一张独立图片，重新生成不覆盖前面的）和 AI图→涂画单向联动开关 ai_link；用户聊天提需求时 Sunny 先调用它看当前图和提示词。",
     request: z.object({}),
     response: z.object({
       prompt: z.string(),
@@ -3783,7 +4091,7 @@ export const Actions = {
   }),
 
   updateAiPrompt: defineAction({
-    description: "把 AI 提示词（和可选的风格、尺寸）写回画板提示词框；用户打字时自动同步，Muse 在聊天里帮用户改提示词后也调用它。",
+    description: "把 AI 提示词（和可选的风格、尺寸）写回画板提示词框；用户打字时自动同步，Sunny 在聊天里帮用户改提示词后也调用它。",
     request: z.object({
       prompt: z.string().max(1000),
       style: aiStyleSchema.optional(),
@@ -3866,7 +4174,7 @@ export const Actions = {
   }),
 
   restoreAiVersion: defineAction({
-    description: "从 AI 生成历史里直接选中一条（每条都是生成的内容和当时的提示词一起，覆盖前留下的也一样）：不用弹窗、不需要确认，换掉之前当前正在编辑的提示词、风格、尺寸和图片先自动放进临时文件夹成一条 AI 历史（还没生成过的提示词修改也在，当前本来就原样在临时文件夹则不重复存），默认 7 天内能从 AI 历史或素材管理选回来；然后点选的这条成为当前大图，它的提示词、风格和尺寸一起回来，其他历史原样保留。current 传屏幕上正在编辑的提示词/风格/尺寸，免得还没同步完的字漏掉；Muse 直接调用也走同一条自动留档路。",
+    description: "从 AI 生成历史里直接选中一条（每条都是生成的内容和当时的提示词一起，覆盖前留下的也一样）：不用弹窗、不需要确认，换掉之前当前正在编辑的提示词、风格、尺寸和图片先自动放进临时文件夹成一条 AI 历史（还没生成过的提示词修改也在，当前本来就原样在临时文件夹则不重复存），默认 7 天内能从 AI 历史或素材管理选回来；然后点选的这条成为当前大图，它的提示词、风格和尺寸一起回来，其他历史原样保留。current 传屏幕上正在编辑的提示词/风格/尺寸，免得还没同步完的字漏掉；Sunny 直接调用也走同一条自动留档路。",
     request: z.object({ id: z.number().int().positive(), current: aiCurrentSchema.optional() }),
     response: z.object({
       image: aiImageSchema, saved_id: z.number().nullable(),
@@ -3942,7 +4250,7 @@ export const Actions = {
   }),
 
   requestVideo: defineAction({
-    description: "视频区生成动画：把选中的来源画作（当前涂画/像素/3D/AI图/素材管理任一幅的最新样子）和动作提示词发给 Muse 后台，先建一条生成中的视频，生成完写回视频区播放，可导出 MP4/GIF，改了原画可再调用重新生成；同一来源只保留最新一条视频，新版成功后旧视频自动删除，收藏的不删。",
+    description: "视频区生成动画：把选中的来源画作（当前涂画/像素/3D/AI图/素材管理任一幅的最新样子）和动作提示词发给 Sunny 后台，先建一条生成中的视频，生成完写回视频区播放，可导出 MP4/GIF，改了原画可再调用重新生成；同一来源只保留最新一条视频，新版成功后旧视频自动删除，收藏的不删。",
     request: z.object({
       sourceId: z.number().int().positive().nullable(),
       sourceTitle: z.string().max(80),
@@ -3958,7 +4266,7 @@ export const Actions = {
   }),
 
   getVideoState: defineAction({
-    description: "取出视频区当前状态：动作提示词、来源画作（kind 为 sketch/pixel/three/ai/drawing）和视频（每个来源最新一条，另加收藏的；提示词、状态、收藏、播放地址）；用户在聊天里口头提修改意见时 Muse 先调用它。",
+    description: "取出视频区当前状态：动作提示词、来源画作（kind 为 sketch/pixel/three/ai/drawing）和视频（每个来源最新一条，另加收藏的；提示词、状态、收藏、播放地址）；用户在聊天里口头提修改意见时 Sunny 先调用它。",
     request: z.object({}),
     response: z.object({
       prompt: z.string(),
@@ -3990,7 +4298,7 @@ export const Actions = {
   }),
 
   updateVideoState: defineAction({
-    description: "把视频区动作提示词和来源画作写回服务端；用户在画板里改时自动同步，Muse 在聊天里按用户口头意见改提示词后也调用它，视频区会自己更新。",
+    description: "把视频区动作提示词和来源画作写回服务端；用户在画板里改时自动同步，Sunny 在聊天里按用户口头意见改提示词后也调用它，视频区会自己更新。",
     request: z.object({
       prompt: z.string().max(500).optional(),
       sourceKind: z.enum(["sketch", "pixel", "three", "ai", "drawing"]).optional(),
@@ -4009,7 +4317,7 @@ export const Actions = {
   }),
 
   regenerateVideo: defineAction({
-    description: "按新提示词重新生成视频（Muse 在聊天里听完用户口头修改意见后调用）：默认用最近一版视频的原画图片，也可以传 fromVideoId 指定某一版；新版回到视频区播放；生成成功后覆盖同一来源的旧视频，只留最新一条，收藏的不删。原画改过时请让用户在视频区点重新生成，那样用的是最新原画。",
+    description: "按新提示词重新生成视频（Sunny 在聊天里听完用户口头修改意见后调用）：默认用最近一版视频的原画图片，也可以传 fromVideoId 指定某一版；新版回到视频区播放；生成成功后覆盖同一来源的旧视频，只留最新一条，收藏的不删。原画改过时请让用户在视频区点重新生成，那样用的是最新原画。",
     request: z.object({
       prompt: z.string().trim().min(1).max(500).optional(),
       fromVideoId: z.number().int().positive().optional(),
@@ -4043,7 +4351,7 @@ export const Actions = {
   }),
 
   getVideoJob: defineAction({
-    description: "Muse 后台生成视频时取出待生成任务：用户画作图片（base64）和动作提示词。",
+    description: "Sunny 后台生成视频时取出待生成任务：用户画作图片（base64）和动作提示词。",
     request: z.object({ id: z.number().int().positive() }),
     response: z.object({
       id: z.number(),
@@ -4071,7 +4379,7 @@ export const Actions = {
   }),
 
   saveVideoResult: defineAction({
-    description: "Muse 把生成的视频写回小卓画板：mp4Base64 可传 $file 文件路径；失败时传一句中文 error。结果显示在「素材管理」里，可播放、导出 MP4/GIF。",
+    description: "Sunny 把生成的视频写回小卓画板：mp4Base64 可传 $file 文件路径；失败时传一句中文 error。结果显示在「素材管理」里，可播放、导出 MP4/GIF。",
     request: z.object({
       id: z.number().int().positive(),
       mp4Base64: z.string().max(160_000_000).optional(),
@@ -4200,7 +4508,7 @@ export const Actions = {
   }),
 
   restoreDrawings: defineAction({
-    description: "把垃圾桶里已删除的作品找回：去掉已删除标记，留在临时文件夹成普通临时作品、期限从现在重新起算（想长留再移到项目/自建文件夹或收藏）。用户说「把刚才删掉的那张照片找回来」时，Muse 先 listDrawings 认准 trashed_at 不为空的那份，再调用它，或直接 openPhoto/openAudio 打开（打开本身就是找回）。",
+    description: "把垃圾桶里已删除的作品找回：去掉已删除标记，留在临时文件夹成普通临时作品、期限从现在重新起算（想长留再移到项目/自建文件夹或收藏）。用户说「把刚才删掉的那张照片找回来」时，Sunny 先 listDrawings 认准 trashed_at 不为空的那份，再调用它，或直接 openPhoto/openAudio 打开（打开本身就是找回）。",
     request: z.object({ ids: z.array(z.number().int().positive()).min(1).max(500) }),
     response: z.object({ restored: z.array(z.number()) }),
     async handler(ctx, args) {
@@ -4342,7 +4650,7 @@ export const Actions = {
   }),
 
   getPhotoState: defineAction({
-    description: "取出照片区当前状态：正在打开的照片（含编辑状态 document）和全部照片版本；照片区打开时靠它恢复，Muse 写回新版后这里会自己更新。",
+    description: "取出照片区当前状态：正在打开的照片（含编辑状态 document）和全部照片版本；照片区打开时靠它恢复，Sunny 写回新版后这里会自己更新。",
     request: z.object({}),
     response: z.object({
       current: photoSummarySchema.nullable(),
@@ -4365,7 +4673,7 @@ export const Actions = {
   }),
 
   setPhotoLink: defineAction({
-    description: "拨照片和涂画的联动开关（只放在照片区，涂画区不放联动开关，看得见开还是关；和 AI图单向联动默认都关着、涂画联动二选一，打开这个会把原来开着的 AI 联动自动切成关闭并在界面说明，各台设备同步）。关着：拍照、上传、打开别的照片、改照片都不会动涂画区，已经垫在涂画底图层的那张在被改之前先冻结成副本，重开也还是原来的样子。打开：照片区当前这张会导到涂画所选图层（默认底图、最底下；照片区联动开关那里可选当前涂画的其他已有图层，setPhotoLinkLayer），之后新拍/上传/打开的照片、实时帧放进照片区的、Muse 改好的新版也一样，其他图层包括底图都保留不动；联动不需要确认、不弹窗：只换选中的那个图层，不把整幅涂画扔进临时文件夹。改已经在所选图层里的同一张、那一层跟着变（笔画不动，照片自己的撤销能退回，不会每笔塞一份历史）。新照片换掉选中图层原来的内容时，只把那一层旧内容单独放进素材管理临时文件夹（标题带图层名和「联动前」，照片冻结，期限从这一刻起算、默认 7 天），其他图层包括底图都留在原作品里；原作品点撤销也能退回，提到其他文件夹或收藏长留。涂画是空的就直接垫，不另存空白历史；涂画满 12 层、最底下又不是照片联动层、也没选已有图层时联动不过去并如实说明，原内容不动。用户在聊天里说打开/关掉照片联动时 Muse 也调用它，不要自己猜开关状态，getPhotoState 和心跳里都有 photo_link。",
+    description: "拨照片和涂画的联动开关（只放在照片区，涂画区不放联动开关，看得见开还是关；和 AI图单向联动默认都关着、涂画联动二选一，打开这个会把原来开着的 AI 联动自动切成关闭并在界面说明，各台设备同步）。关着：拍照、上传、打开别的照片、改照片都不会动涂画区，已经垫在涂画底图层的那张在被改之前先冻结成副本，重开也还是原来的样子。打开：照片区当前这张会导到涂画所选图层（默认底图、最底下；照片区联动开关那里可选当前涂画的其他已有图层，setPhotoLinkLayer），之后新拍/上传/打开的照片、实时帧放进照片区的、Sunny 改好的新版也一样，其他图层包括底图都保留不动；联动不需要确认、不弹窗：只换选中的那个图层，不把整幅涂画扔进临时文件夹。改已经在所选图层里的同一张、那一层跟着变（笔画不动，照片自己的撤销能退回，不会每笔塞一份历史）。新照片换掉选中图层原来的内容时，只把那一层旧内容单独放进素材管理临时文件夹（标题带图层名和「联动前」，照片冻结，期限从这一刻起算、默认 7 天），其他图层包括底图都留在原作品里；原作品点撤销也能退回，提到其他文件夹或收藏长留。涂画是空的就直接垫，不另存空白历史；涂画满 12 层、最底下又不是照片联动层、也没选已有图层时联动不过去并如实说明，原内容不动。用户在聊天里说打开/关掉照片联动时 Sunny 也调用它，不要自己猜开关状态，getPhotoState 和心跳里都有 photo_link。",
     request: z.object({ on: z.boolean() }),
     response: z.object({
       photo_link: z.boolean(),
@@ -4482,7 +4790,7 @@ export const Actions = {
   }),
 
   getCurrentPhoto: defineAction({
-    description: "Muse 在聊天里被请来改照片时先调用它：取出照片区当前照片的标题、编辑状态（尺寸、原格式、手动编辑记录）和照片下面提示词框里的 prompt（用户或 Muse 最后写的那句，两边都能看能改）；includeImage:true 时带当前图的 imageBase64，解码存成本地文件就能看图改图，改完用 saveSunnyPhoto 写回新版，只想改提示词框里的文字用 setPhotoPrompt。",
+    description: "Sunny 在聊天里被请来改照片时先调用它：取出照片区当前照片的标题、编辑状态（尺寸、原格式、手动编辑记录）和照片下面提示词框里的 prompt（用户或 Muse 最后写的那句，两边都能看能改）；includeImage:true 时带当前图的 imageBase64，解码存成本地文件就能看图改图，改完用 saveSunnyPhoto 写回新版，只想改提示词框里的文字用 setPhotoPrompt。",
     request: z.object({ includeImage: z.boolean().default(false), id: z.number().int().positive().optional() }),
     response: z.object({
       photo: photoSummarySchema.nullable(),
@@ -4532,7 +4840,7 @@ export const Actions = {
   }),
 
   uploadPhoto: defineAction({
-    description: "存一张新图片作品：照片区手机拍照/相册上传默认打开，涂画导入、涂画抓取和 Muse 口述抓取传 openInPhoto:false 就不抢照片区当前照片；PNG、JPG/JPEG/JFIF、WebP、GIF 第一帧、BMP、SVG、AVIF、ICO 和浏览器能解的 HEIC/HEIF/TIFF 都在客户端转成 JPEG/PNG 再存，原格式记在 document 里，进临时文件夹、底图引用中的原图不自动删。",
+    description: "存一张新图片作品：照片区手机拍照/相册上传默认打开，涂画导入、涂画抓取和 Sunny 口述抓取传 openInPhoto:false 就不抢照片区当前照片；PNG、JPG/JPEG/JFIF、WebP、GIF 第一帧、BMP、SVG、AVIF、ICO 和浏览器能解的 HEIC/HEIF/TIFF 都在客户端转成 JPEG/PNG 再存，原格式记在 document 里，进临时文件夹、底图引用中的原图不自动删。",
     request: z.object({
       title: z.string().trim().min(1).max(80),
       document: z.string().min(2).max(50_000),
@@ -4564,7 +4872,7 @@ export const Actions = {
   }),
 
   autosavePhoto: defineAction({
-    description: "照片区实时自动保存：每次裁剪、旋转、翻转、调亮度对比度饱和度、滤镜、马赛克/模糊、撤销/重做后（画线、形状、文字、橡皮在涂画区，不在照片区重复），把当前图和编辑状态存回服务端，Muse 随时读到的是最新样子。",
+    description: "照片区实时自动保存：每次裁剪、旋转、翻转、调亮度对比度饱和度、滤镜、马赛克/模糊、撤销/重做后（画线、形状、文字、橡皮在涂画区，不在照片区重复），把当前图和编辑状态存回服务端，Sunny 随时读到的是最新样子。",
     request: z.object({
       id: z.number().int().positive(),
       document: z.string().min(2).max(50_000),
@@ -4658,7 +4966,7 @@ export const Actions = {
   }),
 
   requestPhotoEdit: defineAction({
-    description: "把一句改图要求发给 Muse 后台：Muse 读当前照片、按要求改图，再用 saveSunnyPhoto 写回新版显示在照片区；用户也可以直接在聊天里说话提要求。",
+    description: "把一句改图要求发给 Sunny 后台：Sunny 读当前照片、按要求改图，再用 saveSunnyPhoto 写回新版显示在照片区；用户也可以直接在聊天里说话提要求。",
     request: z.object({
       id: z.number().int().positive(),
       prompt: z.string().trim().min(1, "先写一句想怎么改").max(500),
@@ -4694,7 +5002,7 @@ export const Actions = {
   }),
 
   saveSunnyPhoto: defineAction({
-    description: "Muse 改完照片后写回小卓画板：sourceId 填原照片 id，imageBase64 可传 $file 文件路径（JPEG/PNG/WebP），新版自动打开显示在照片区、原图不动；照片和涂画联动开着时新版会导到涂画，进照片区开关那里选的图层（默认底图），不需要确认、不弹窗；只换选中的那个图层，其他图层包括底图都保留不动；那一层原来有内容，只把那一层旧内容单独放进临时文件夹。关着（默认）涂画一点不动；改不了时只传 sourceId 和一句中文 error，照片区会显示原因。",
+    description: "Sunny 改完照片后写回小卓画板：sourceId 填原照片 id，imageBase64 可传 $file 文件路径（JPEG/PNG/WebP），新版自动打开显示在照片区、原图不动；照片和涂画联动开着时新版会导到涂画，进照片区开关那里选的图层（默认底图），不需要确认、不弹窗；只换选中的那个图层，其他图层包括底图都保留不动；那一层原来有内容，只把那一层旧内容单独放进临时文件夹。关着（默认）涂画一点不动；改不了时只传 sourceId 和一句中文 error，照片区会显示原因。",
     request: z.object({
       sourceId: z.number().int().positive(),
       title: z.string().trim().max(80).optional(),
@@ -4714,7 +5022,7 @@ export const Actions = {
       if (!args.imageBase64) {
         const failed: PhotoDoc = {
           ...sourceDoc, sunnyStatus: "failed",
-          sunnyError: args.error?.trim() || "Muse 这次没改出来，原图还在，可以换个说法再试。",
+          sunnyError: args.error?.trim() || "Sunny 这次没改出来，原图还在，可以换个说法再试。",
         };
         await db.update(schema.drawings).set({ document: JSON.stringify(failed), updatedAt: new Date() })
           .where(eq(schema.drawings.id, args.sourceId));
@@ -4728,12 +5036,12 @@ export const Actions = {
         width: args.width ?? 0, height: args.height ?? 0,
         originalName: sourceDoc.originalName, originalFormat: sourceDoc.originalFormat,
         storedFormat: mimeType === "image/png" ? "PNG" : mimeType === "image/webp" ? "WebP" : "JPEG",
-        editLog: [...(sourceDoc.editLog ?? []), sourceDoc.sunnyRequest ? `Muse 改图：${sourceDoc.sunnyRequest}` : "Muse 改图"],
+        editLog: [...(sourceDoc.editLog ?? []), sourceDoc.sunnyRequest ? `Sunny 改图：${sourceDoc.sunnyRequest}` : "Sunny 改图"],
         sunnyRequest: sourceDoc.sunnyRequest ?? "", sunnyRequestAt: sourceDoc.sunnyRequestAt, sunnyStatus: "idle", sunnyError: "",
       };
       const [inserted] = await db.insert(schema.drawings)
         .values({
-          title: args.title?.trim() || `${source.title} · Muse 改后版`.slice(0, 80),
+          title: args.title?.trim() || `${source.title} · Sunny 改后版`.slice(0, 80),
           document: JSON.stringify(doc), origin: "sunny", sourceId: args.sourceId,
           ...(await placeForNewWork(ctx, source)),
           note: args.note?.trim() || null, createdAt: now, updatedAt: now,
@@ -4805,7 +5113,7 @@ export const Actions = {
     },
   }),
   getCurrentAudio: defineAction({
-    description: "Muse 在聊天里被请来处理音频时先调用它：不传 id 就是声音列表里选中的那个文件（多选一，下面功能都对它操作），includeAudio:true 带它的 audioBase64，解码到云机本地文件后用 FFmpeg 等开源工具剪切、拼接、混音、降噪、均衡、变速、转码、转文字、去背景音/人声分离、变调（男声变女声等），或在本人已同意时提取本人/家人音色念指定文字（不得冒充他人），改完用 saveSunnyAudio 写回——处理后的另存一条进声音列表，原始文件原样留着、绝不覆盖，用户想换种处理就选回原始文件再来。",
+    description: "Sunny 在聊天里被请来处理音频时先调用它：不传 id 就是声音列表里选中的那个文件（多选一，下面功能都对它操作），includeAudio:true 带它的 audioBase64，解码到云机本地文件后用 FFmpeg 等开源工具剪切、拼接、混音、降噪、均衡、变速、转码、转文字、去背景音/人声分离、变调（男声变女声等），或在本人已同意时提取本人/家人音色念指定文字（不得冒充他人），改完用 saveSunnyAudio 写回——处理后的另存一条进声音列表，原始文件原样留着、绝不覆盖，用户想换种处理就选回原始文件再来。",
     request: z.object({ includeAudio: z.boolean().default(false), id: z.number().int().positive().optional() }),
     response: z.object({ audio: audioSummarySchema.nullable(), audioBase64: z.string().nullable(), mimeType: z.string().nullable() }),
     async handler(ctx, args) {
@@ -4913,7 +5221,7 @@ export const Actions = {
     },
   }),
   requestAudioEdit: defineAction({
-    description: "把一句音频处理要求发给 Muse 在云机处理（剪切拼接、降噪、均衡、混音、变速、转文字、转码、给视频配音、去背景音/人声分离、变调如男声变女声、本人同意后的音色提取与念文字），处理完另存成声音列表里新的一项（不自动选中，用户点它前面的圆圈才选中播放），选中的原文件原样留着、绝不覆盖；用户也可以直接在聊天里说话提要求。",
+    description: "把一句音频处理要求发给 Sunny 在云机处理（剪切拼接、降噪、均衡、混音、变速、转文字、转码、给视频配音、去背景音/人声分离、变调如男声变女声、本人同意后的音色提取与念文字），处理完另存成声音列表里新的一项（不自动选中，用户点它前面的圆圈才选中播放），选中的原文件原样留着、绝不覆盖；用户也可以直接在聊天里说话提要求。",
     request: z.object({ id: z.number().int().positive(), prompt: z.string().trim().min(1, "先写一句想怎么处理").max(500) }),
     response: z.object({ ok: z.boolean(), status: z.string() }),
     async handler(ctx, args) {
@@ -4943,7 +5251,7 @@ export const Actions = {
     },
   }),
   saveSunnyAudio: defineAction({
-    description: "Muse 处理完音频后写回小卓画板：sourceId 填被处理的那个文件 id，audioBase64 可传 $file 路径，处理后的另存成声音列表里新的一项，新项不自动选中、选中的还是原来那个（选中哪项由用户点圆圈控制，想听新的点它前面的圆圈），原始数据和以前每一次处理都原样留着、绝不覆盖；转文字只传 transcript 就行，全文存回被转的那个文件、显示在音频区处理模块下面的文字区域，不进声音列表；失败只传一句中文 error。",
+    description: "Sunny 处理完音频后写回小卓画板：sourceId 填被处理的那个文件 id，audioBase64 可传 $file 路径，处理后的另存成声音列表里新的一项，新项不自动选中、选中的还是原来那个（选中哪项由用户点圆圈控制，想听新的点它前面的圆圈），原始数据和以前每一次处理都原样留着、绝不覆盖；转文字只传 transcript 就行，全文存回被转的那个文件、显示在音频区处理模块下面的文字区域，不进声音列表；失败只传一句中文 error。",
     request: z.object({
       sourceId: z.number().int().positive(), title: z.string().trim().max(80).optional(),
       note: z.string().trim().max(500).optional(), audioBase64: z.string().max(120_000_000).optional(),
@@ -4959,7 +5267,7 @@ export const Actions = {
       if (!args.audioBase64) {
         const next: AudioDoc = args.transcript
           ? { ...sd, transcript: args.transcript, sunnyStatus: "idle", sunnyError: "" }
-          : { ...sd, sunnyStatus: "failed", sunnyError: args.error?.trim() || "Muse 这次没处理出来，原音频还在，可以换个说法再试。" };
+          : { ...sd, sunnyStatus: "failed", sunnyError: args.error?.trim() || "Sunny 这次没处理出来，原音频还在，可以换个说法再试。" };
         await db.update(schema.drawings).set({ document: JSON.stringify(next), updatedAt: new Date() }).where(eq(schema.drawings.id, args.sourceId));
         ctx.invalidateQueries(); return { id: args.sourceId, status: args.transcript ? "done" : "failed" };
       }
@@ -4967,14 +5275,14 @@ export const Actions = {
       const doc: AudioDoc = {
         kind: "audio", duration: args.duration ?? sd.duration, originalName: sd.originalName,
         originalFormat: sd.originalFormat, storedFormat: args.storedFormat ?? "MP3",
-        editLog: [...(sd.editLog ?? []), sd.sunnyRequest ? `Muse 处理：${sd.sunnyRequest}` : "Muse 处理"],
+        editLog: [...(sd.editLog ?? []), sd.sunnyRequest ? `Sunny 处理：${sd.sunnyRequest}` : "Sunny 处理"],
         transcript: args.transcript ?? sd.transcript ?? "", sunnyRequest: sd.sunnyRequest ?? "",
         sunnyStatus: "idle", sunnyError: "", sourceNote: sd.sourceNote ?? "",
         soundKind: "processed", derivedFromTitle: source.title,
         processLabel: sd.sunnyRequest ? `Muse 处理：${sd.sunnyRequest}`.slice(0, 120) : "Muse 处理",
       };
       const [ins] = await db.insert(schema.drawings).values({
-        title: args.title?.trim() || `${source.title} · Muse 处理版`.slice(0, 80),
+        title: args.title?.trim() || `${source.title} · Sunny 处理版`.slice(0, 80),
         document: JSON.stringify(doc), origin: "sunny", sourceId: args.sourceId,
         ...(await placeForNewWork(ctx, source)),
         note: args.note?.trim() || null, createdAt: now, updatedAt: now,
@@ -4999,7 +5307,7 @@ export const Actions = {
   }),
 
   requestGameAudio: defineAction({
-    description: "用户描述需要的游戏音效或音乐：Muse 在云机马上合成生成，或上网找明确免费可商用的音频并注明来源和许可，结果各是一条进声音列表可试听下载。生成方式在音频区「找免费可商用」右边的小设置图标里选（音乐：melody 旋律合成、chiptune 8-bit 芯片音、piano 钢琴式、ambient 环境氛围、electronic 电子节奏、orchestral 管弦式编排；音效：realistic 写实合成、retro 8-bit 复古、cartoon 卡通夸张、ui 界面提示音、cinematic 电影感；都可多选），选几个就按同一描述独立生成几段、互不覆盖，用户在音频区「方案对比」里逐段试听挑合要求的。不传 schemes 就按设置里勾选的方案来。设置里还有「配合选中的声音」，默认勾上、可去掉：勾着时，生成音效、生成音乐、找免费可商用都按声音列表里选中的那个文件（selectedId，不传就是列表当前选中的）的时长、音量和内容来配（选中的文件本身不动，描述明说混在一起才混）；没选中能播放的文件就按描述单独做。新生成的每段都是声音列表里新的一条，原始文件和以前处理、生成的都原样留着、互不覆盖，选中不被抢走，用户可以选回原始文件换方案再试。用户也可以直接在聊天里跟 Muse 描述。",
+    description: "用户描述需要的游戏音效或音乐：Sunny 在云机马上合成生成，或上网找明确免费可商用的音频并注明来源和许可，结果各是一条进声音列表可试听下载。生成方式在音频区「找免费可商用」右边的小设置图标里选（音乐：melody 旋律合成、chiptune 8-bit 芯片音、piano 钢琴式、ambient 环境氛围、electronic 电子节奏、orchestral 管弦式编排；音效：realistic 写实合成、retro 8-bit 复古、cartoon 卡通夸张、ui 界面提示音、cinematic 电影感；都可多选），选几个就按同一描述独立生成几段、互不覆盖，用户在音频区「方案对比」里逐段试听挑合要求的。不传 schemes 就按设置里勾选的方案来。设置里还有「配合选中的声音」，默认勾上、可去掉：勾着时，生成音效、生成音乐、找免费可商用都按声音列表里选中的那个文件（selectedId，不传就是列表当前选中的）的时长、音量和内容来配（选中的文件本身不动，描述明说混在一起才混）；没选中能播放的文件就按描述单独做。新生成的每段都是声音列表里新的一条，原始文件和以前处理、生成的都原样留着、互不覆盖，选中不被抢走，用户可以选回原始文件换方案再试。用户也可以直接在聊天里跟 Sunny 描述。",
     request: z.object({
       prompt: z.string().trim().min(1, "先描述想要什么声音").max(500),
       kind: z.enum(["sfx", "music", "free"]),
@@ -5089,7 +5397,7 @@ export const Actions = {
     },
   }),
   saveGameAudio: defineAction({
-    description: "Muse 把生成好的游戏音效/音乐、或核对过许可的免费可商用音频写回声音列表的占位行（audioBase64 可传 $file，sourceNote 写来源和许可），马上能试听下载，列表里选中的文件不被抢走；这一行已经有声音时绝不覆盖、另存新的一条。失败只传一句中文 error。",
+    description: "Sunny 把生成好的游戏音效/音乐、或核对过许可的免费可商用音频写回声音列表的占位行（audioBase64 可传 $file，sourceNote 写来源和许可），马上能试听下载，列表里选中的文件不被抢走；这一行已经有声音时绝不覆盖、另存新的一条。失败只传一句中文 error。",
     request: z.object({
       id: z.number().int().positive(), title: z.string().trim().max(80).optional(),
       note: z.string().trim().max(500).optional(), sourceNote: z.string().trim().max(1000).optional(),
@@ -5113,7 +5421,7 @@ export const Actions = {
         ...doc, duration: args.duration ?? 0, storedFormat: args.storedFormat ?? "MP3",
         sourceNote: args.sourceNote?.trim() ?? "", sunnyStatus: "idle", sunnyError: "",
         soundKind: doc.soundKind === "free" ? "free" : "generated",
-        editLog: [...(doc.editLog ?? []), doc.sunnyRequest ?? "Muse 生成"],
+        editLog: [...(doc.editLog ?? []), doc.sunnyRequest ?? "Sunny 生成"],
       };
       // A scheme generation keeps its scheme in the name whatever title
       // came back, so the对比 rows and the audio list stay tellable apart.
@@ -5203,7 +5511,7 @@ export const Actions = {
     },
   }),
   getVoicePack: defineAction({
-    description: "取一个音色包：名字、量出的音高这些特征、参考声里说的话、同意记录，includeAudio:true 带包里封着的参考声 audioBase64（24kHz 单声道 WAV）。Muse 用音色包念文字时先调用它，把参考声解码到云机本地，再用真正的零样本音色合成工具念；原声文件在不在都一样，音色包是独立的。",
+    description: "取一个音色包：名字、量出的音高这些特征、参考声里说的话、同意记录，includeAudio:true 带包里封着的参考声 audioBase64（24kHz 单声道 WAV）。Sunny 用音色包念文字时先调用它，把参考声解码到云机本地，再用真正的零样本音色合成工具念；原声文件在不在都一样，音色包是独立的。",
     request: z.object({ id: z.number().int().positive(), includeAudio: z.boolean().default(false) }),
     response: z.object({
       pack: voicePackSummarySchema.nullable(),
@@ -5293,7 +5601,7 @@ export const Actions = {
     },
   }),
   saveVoicePackSpeech: defineAction({
-    description: "Muse 用音色包念好文字后写回声音列表的占位行（audioBase64 可传 $file，note 写明经同意的音色包合成和用的工具），马上能试听下载，列表里选中的文件和音色包本身都不动；这一行已经有声音时绝不覆盖、另存新的一条。做不出来只传一句中文 error 写清原因，音色包还留着以后能再试。",
+    description: "Sunny 用音色包念好文字后写回声音列表的占位行（audioBase64 可传 $file，note 写明经同意的音色包合成和用的工具），马上能试听下载，列表里选中的文件和音色包本身都不动；这一行已经有声音时绝不覆盖、另存新的一条。做不出来只传一句中文 error 写清原因，音色包还留着以后能再试。",
     request: z.object({
       id: z.number().int().positive(), title: z.string().trim().max(80).optional(),
       note: z.string().trim().max(500).optional(), audioBase64: z.string().max(120_000_000).optional(),
@@ -5379,7 +5687,7 @@ export const Actions = {
     },
   }),
   listLiveFrames: defineAction({
-    description: "Muse 和用户看实时视频最近的帧：临时文件夹里保留的全部帧（每 1.5 秒一帧、最多最近 100 张约 150 秒、默认 7 天），从最旧到最新，每帧有 id、第几帧 number、倒数第几帧 from_newest（1 是最新）、captured_at 时间和预览图。Muse 要真正看画面内容时，先用它定下哪几帧，再用 getLiveFrameImages 取那几帧的图片看；用户说「倒数第 3 帧」「14:32:05 那帧」都先在这里对上 id。",
+    description: "Sunny 和用户看实时视频最近的帧：临时文件夹里保留的全部帧（每 1.5 秒一帧、最多最近 100 张约 150 秒、默认 7 天），从最旧到最新，每帧有 id、第几帧 number、倒数第几帧 from_newest（1 是最新）、captured_at 时间和预览图。Sunny 要真正看画面内容时，先用它定下哪几帧，再用 getLiveFrameImages 取那几帧的图片看；用户说「倒数第 3 帧」「14:32:05 那帧」都先在这里对上 id。",
     request: z.object({}),
     response: z.object({
       frames: z.array(liveFrameSchema), count: z.number(),
@@ -5395,7 +5703,7 @@ export const Actions = {
     },
   }),
   getLiveFrameImages: defineAction({
-    description: "Muse 取实时视频指定帧的真图片来看和用户讨论：ids 一次最多 10 帧（id 先用 listLiveFrames 对上时间或倒数第几帧），每帧带 imageBase64，解码存本地文件逐帧看；已经被滚动删掉的 id 在 missing_ids 里，如实告诉用户那一帧已经滚出最近 100 张了，不要拿别的帧冒充。",
+    description: "Sunny 取实时视频指定帧的真图片来看和用户讨论：ids 一次最多 10 帧（id 先用 listLiveFrames 对上时间或倒数第几帧），每帧带 imageBase64，解码存本地文件逐帧看；已经被滚动删掉的 id 在 missing_ids 里，如实告诉用户那一帧已经滚出最近 100 张了，不要拿别的帧冒充。",
     request: z.object({ ids: z.array(z.number().int().positive()).min(1).max(10) }),
     response: z.object({
       frames: z.array(z.object({
@@ -5422,7 +5730,7 @@ export const Actions = {
     },
   }),
   getLiveFrame: defineAction({
-    description: "Muse 读实时视频区最新一帧分析（比如用户问看到的是什么植物）：includeImage:true 带 imageBase64，解码存本地文件看图；这是每 1.5 秒截帧、最近 100 张里的最新一帧，不是连续实时流，注意 captured_at 时间。要看更早的帧用 listLiveFrames 加 getLiveFrameImages。",
+    description: "Sunny 读实时视频区最新一帧分析（比如用户问看到的是什么植物）：includeImage:true 带 imageBase64，解码存本地文件看图；这是每 1.5 秒截帧、最近 100 张里的最新一帧，不是连续实时流，注意 captured_at 时间。要看更早的帧用 listLiveFrames 加 getLiveFrameImages。",
     request: z.object({ includeImage: z.boolean().default(true) }),
     response: z.object({
       id: z.number().nullable(), imageBase64: z.string().nullable(),
@@ -5442,7 +5750,7 @@ export const Actions = {
     },
   }),
   openLiveFrameInPhoto: defineAction({
-    description: "把实时视频最近 100 张里的一帧放到照片区继续编辑交流：用户在画板里点选，或在聊天里跟 Muse 说哪一帧（Muse 传 id 最准，也可以传 fromNewest 倒数第几帧、1 是最新，或 number 从最旧数第几帧；都不传就是最新一帧）。复制成一张独立照片打开在照片区（先放临时文件夹、默认 7 天），之后原帧被滚动删掉也不影响这张；帧已经滚出去了会如实报错。",
+    description: "把实时视频最近 100 张里的一帧放到照片区继续编辑交流：用户在画板里点选，或在聊天里跟 Sunny 说哪一帧（Sunny 传 id 最准，也可以传 fromNewest 倒数第几帧、1 是最新，或 number 从最旧数第几帧；都不传就是最新一帧）。复制成一张独立照片打开在照片区（先放临时文件夹、默认 7 天），之后原帧被滚动删掉也不影响这张；帧已经滚出去了会如实报错。",
     request: z.object({
       id: z.number().int().positive().optional(),
       fromNewest: z.number().int().min(1).max(500).optional(),
@@ -5489,7 +5797,7 @@ export const Actions = {
     },
   }),
   saveLiveClip: defineAction({
-    description: "把实时视频区录的一小段（或 Muse 合好的配音视频）存进视频区和素材管理，能播放、醒目下载到本地；同样进素材管理临时文件夹、默认 7 天、收藏不删。",
+    description: "把实时视频区录的一小段（或 Sunny 合好的配音视频）存进视频区和素材管理，能播放、醒目下载到本地；同样进素材管理临时文件夹、默认 7 天、收藏不删。",
     request: z.object({
       title: z.string().trim().min(1).max(80), videoBase64: z.string().min(100).max(160_000_000),
       mimeType: z.string().max(80), posterBase64: z.string().max(6_000_000).optional(),
