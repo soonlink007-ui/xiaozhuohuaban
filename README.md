@@ -19,7 +19,7 @@ How to prepare this scenario:
 
 Send this whole sentence to your Muse:
 
-> Please open my GitHub repository https://github.com/soonlink007-ui/xiaozhuohuaban , read the staged project description in docs/ (项目描述-精简分阶段版.md), and create "小卓画板" in my own Muse account on the Meta cloud machine, following the 7 stages in order, one stage at a time, testing each before the next. The debugging lessons in the documents must be followed, especially: undo history stored on the server, linkage off means never changing the other side, and mesh vertex colours must not be dropped.
+> Please open my GitHub repository https://github.com/soonlink007-ui/xiaozhuohuaban and generate the "小卓画板" space in my own Muse account on the Meta cloud machine directly from the ready-made source in the repository (client/, server/, drizzle/) — do not rewrite it from scratch; then test zone by zone (draw a stroke, undo, reload, undo again). If the source cannot be generated as-is, read the staged project description in docs/ and rebuild following the 7 stages. The debugging lessons in the documents must be followed, especially: undo history stored on the server, linkage off means never changing the other side, and mesh vertex colours must not be dropped.
 
 You can also rebuild directly from this repository's source (client/, server/, drizzle/) inside a Muse space. The source is in Muse TypeScript space format (React client + server actions + Drizzle migrations) and depends on the Muse space runtime; a plain web server cannot run it as-is.
 
