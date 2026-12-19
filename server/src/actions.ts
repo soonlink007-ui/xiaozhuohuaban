@@ -3,10 +3,10 @@ import { and, asc, desc, eq, isNotNull, isNull, like, lt, ne } from "drizzle-orm
 import * as schema from "./schema";
 import { buildBlockWorldScene } from "./blockScene";
 import {
-  buildPrimitiveMesh, compactShapeSchema, expandPixelArt, expandSketchShapes,
-  expandVoxels, pixelDocument, pixelPaletteSchema, pixelRowsSchema,
-  primitiveSchema, voxelFillSchema, voxelLayerSchema, voxelPaletteSchema,
-  voxelTupleSchema, type CompactVoxel,
+buildPrimitiveMesh, compactShapeSchema, expandPixelArt, expandSketchShapes,
+expandVoxels, pixelDocument, pixelPaletteSchema, pixelRowsSchema,
+primitiveSchema, voxelFillSchema, voxelLayerSchema, voxelPaletteSchema,
+voxelTupleSchema, type CompactVoxel,
 } from "./compact";
 
 // The editable document format, handed to Sunny alongside every drawing so the
@@ -1916,7 +1916,7 @@ const DEVICE_GUIDANCE =
   "默认规则：用户手动选了操控设备就听手动的；没手动选时，默认是同时打开语音聊天、也打开小卓画板的那台。" +
   "画板页面拿不到 Muse 语音聊天开在哪台的信号，所以 Sunny 知道当前语音聊天在哪台设备上时，要按名称/类型/屏幕在 devices 里认出同一台（在线的），调用 setVoiceChatDevice 标记它；认不出、或有几台同类分不清，就问用户是哪台，不要猜。" +
   "说话的设备没打开画板时（比如对着手机说话、画板只在电脑或 iPad 上），从在线设备里按用户说的选一台，调用 setControlDevice；只有一台在线时它就是默认的。" +
-  "内容是云端同一份、各台自动同步（涂画/像素2D/像素3D/3D/AI图/照片/视频/音频都一样），选设备不分内容：它决定讨论以哪台当前标签页为准、Sunny 写回的新版本在哪台自动打开显示，其他台内容照样更新但不被带去别的标签页。" +
+  "内容是云端同一份、各台自动同步（涂画/像素2D/像素3D/3D/AI图/照片/视频/音频都一样），选设备不分内容：它决定讨论以哪台当前标签页为准、Sunny 写回的新版本在哪台显示（用户正停在画布区才自动打开，已在其他区不拽人、只提示已同步），其他台内容照样更新但不被带去别的标签页。" +
   "devices 只列在线的（约一分半没心跳自动移出，名字和它自己的视角还记着）；手动选的那台离线时临时按自动规则回退、它回来再恢复手动的，control.manual_name 还会告诉你选的是哪台。" +
   "每台的标签页、涂画/像素2D 平移缩放、3D 视角和左下角坐标字号是临时显示参数，按设备分别存在服务端（views）、不写进作品本身，互不覆盖，离线满一天自动过期清理（只留设备名字），不影响任何 2D/3D/照片内容；没有跟随模式，不要把一台的视角套到另一台。" +
   "两台同时改同一幅以最新保存为准，被顶掉的那一版服务端会塞进撤销历史，点撤销能找回来。" +
@@ -2831,7 +2831,7 @@ export const Actions = {
   }),
 
   setControlDevice: defineAction({
-    description: "手动选定当前操控设备（多选一，deviceId 填 getDeviceControl 列表里的设备 id；填 null 回到自动，自动默认是同时打开语音聊天、也打开小卓画板的那台，只有一台在线就是那台）。用户说「操控电脑」「讨论 iPad 上那幅」「手机说话、你改电脑上的」时 Sunny 调用它；画板设置里用户自己点选也走它。内容各台照样同步，选中的那台决定讨论的标签页和 Sunny 新版本在哪台自动打开。",
+    description: "手动选定当前操控设备（多选一，deviceId 填 getDeviceControl 列表里的设备 id；填 null 回到自动，自动默认是同时打开语音聊天、也打开小卓画板的那台，只有一台在线就是那台）。用户说「操控电脑」「讨论 iPad 上那幅」「手机说话、你改电脑上的」时 Sunny 调用它；画板设置里用户自己点选也走它。内容各台照样同步，选中的那台决定讨论的标签页和 Sunny 新版本在哪台显示（用户正停在画布区才自动打开，已在其他区不拽人、只提示已同步）。",
     request: z.object({ deviceId: z.string().trim().min(8).max(80).nullable() }),
     response: deviceControlSchema,
     async handler(ctx, args) {
@@ -3149,7 +3149,7 @@ export const Actions = {
 
 
   savePolishedDrawing: defineAction({
-    description: "Sunny 在聊天里被请来润色后，把改后版写回小卓画板（整幅新像素画/涂画/方块场景/参数模型优先用 savePixelArtCompact/saveSketchCompact/saveVoxelSceneCompact/saveModelCompact 一次传紧凑数据，不要逐格逐点逐方块逐网格数字写 document；这里适合保留帧图层结构、底图、已有网格的改动）：sourceId 填原画 id，必须给同种可编辑 document（涂画 layers+currentLayer，保留扩充尺寸和图层、只改指定层 / 像素当前 size+frames+cells / 3D 当前 space+voxels+objects+lines），可再附 PNG（pngBase64）；改后版留在原画的文件夹里，原画不动；内容各台设备自动同步，并在当前操控设备上自动打开显示（先用 getDeviceControl 确认操控的是哪台），其他台不被带去别的标签页。",
+    description: "Sunny 在聊天里被请来润色后，把改后版写回小卓画板（整幅新像素画/涂画/方块场景/参数模型优先用 savePixelArtCompact/saveSketchCompact/saveVoxelSceneCompact/saveModelCompact 一次传紧凑数据，不要逐格逐点逐方块逐网格数字写 document；这里适合保留帧图层结构、底图、已有网格的改动）：sourceId 填原画 id，必须给同种可编辑 document（涂画 layers+currentLayer，保留扩充尺寸和图层、只改指定层 / 像素当前 size+frames+cells / 3D 当前 space+voxels+objects+lines），可再附 PNG（pngBase64）；改后版留在原画的文件夹里，原画不动；内容各台设备自动同步，并在当前操控设备上显示（用户正停在画布区才自动打开；用户已在照片/AI/视频等其他区时不拽人，只在信息区提示已同步到对应区）（先用 getDeviceControl 确认操控的是哪台），其他台不被带去别的标签页。",
     request: z.object({
       sourceId: z.number().int().positive().nullable().optional(),
       title: z.string().trim().min(1).max(80),
@@ -3273,7 +3273,7 @@ export const Actions = {
   }),
 
   savePixelArtCompact: defineAction({
-    description: "Sunny 把一整幅像素2D一次传进画板（整幅新像素画用这个，不要再把 1024 格颜色逐个写进 savePolishedDrawing 的 document，那样慢还容易超输出限失败）：只传 title、size（如 32，16..192）、palette（单字符到 #rrggbb 的映射，如 {\"G\":\"#3aa655\",\"K\":\"#222222\"}）和 rows（size 行字符串、每行 size 个字符，字符按 palette 上色，'.' 和 palette 里没定义的字符是透明；rows 也可以是一个带换行的整字符串）。32×32 整幅只有约 1KB，服务端展开成完整像素 document（一帧一层，顶层 cells 与图层一致）。例：size:16, palette:{\"G\":\"#3aa655\"}, rows:[\"................\",\".....GGGG.......\", …共 16 行、每行 16 字符]。sourceId 可选（像素2D原画 id）：给了新版留在原画文件夹、原画不动；不给进临时文件夹。各设备同步，在当前操控设备自动打开像素2D显示。改已有多帧多图层像素画的某一帧某一层，仍用 savePolishedDrawing 保留帧和图层结构。",
+    description: "Sunny 把一整幅像素2D一次传进画板（整幅新像素画用这个，不要再把 1024 格颜色逐个写进 savePolishedDrawing 的 document，那样慢还容易超输出限失败）：只传 title、size（如 32，16..192）、palette（单字符到 #rrggbb 的映射，如 {\"G\":\"#3aa655\",\"K\":\"#222222\"}）和 rows（size 行字符串、每行 size 个字符，字符按 palette 上色，'.' 和 palette 里没定义的字符是透明；rows 也可以是一个带换行的整字符串）。32×32 整幅只有约 1KB，服务端展开成完整像素 document（一帧一层，顶层 cells 与图层一致）。例：size:16, palette:{\"G\":\"#3aa655\"}, rows:[\"................\",\".....GGGG.......\", …共 16 行、每行 16 字符]。sourceId 可选（像素2D原画 id）：给了新版留在原画文件夹、原画不动；不给进临时文件夹。各设备同步，在当前操控设备显示像素2D（用户正停在画布区才自动打开；用户已在照片/AI/视频等其他区时不拽人，只在信息区提示已同步到对应区）。改已有多帧多图层像素画的某一帧某一层，仍用 savePolishedDrawing 保留帧和图层结构。",
     request: z.object({
       title: z.string().trim().min(1, "先给这幅像素画起个名字").max(80),
       sourceId: z.number().int().positive().nullable().optional(),
@@ -3297,7 +3297,7 @@ export const Actions = {
   }),
 
   saveSketchCompact: defineAction({
-    description: "Sunny 把一整幅涂画一次传进画板（整幅新涂画用这个，不要把每条线的 pts 点列逐个写进 savePolishedDrawing 的 document）：shapes 是紧凑形状数组，坐标写 [x,y]（默认画纸 900×1500，左上 0,0）。path 用 SVG 路径子集字符串、服务端采样曲线：{t:\"path\",d:\"M 450 300 C 350 150 550 150 450 300 Z\",color:\"#e4572e\",w:8,fill:true}（M L H V C S Q T Z，大小写绝对/相对都行，fill 是填满闭合形状）；还有 points 点列 {t:\"points\",pts:[[x,y],…],color,w,fill,closed}、line/arrow/rect/ellipse {t,a:[x,y],b:[x,y],color,w,fill}、circle {t:\"circle\",at:[x,y],r,color,w,fill}、curve {t:\"curve\",a,c,b,color,w}、text {t:\"text\",at:[x,y],text,size,color}、eraser {t:\"eraser\",d,w}。mode:whole 整幅新画一层（不传 sourceId 时默认）；有 sourceId 时默认 append 把 shapes 加到原画当前层（layerId 可指定层），replaceLayer 只换那一层的笔画，其他图层、底图、画纸尺寸原样保留；whole 则整幅换成一层。width/height/originX/originY 可选，默认跟原画（无原画 900×1500、0,0）。新版、原画不动、留在原画文件夹（无 sourceId 进临时文件夹）、各设备同步、操控设备自动打开涂画。抓取、改底图层这类要保留图层细节的，仍用 savePolishedDrawing。",
+    description: "Sunny 把一整幅涂画一次传进画板（整幅新涂画用这个，不要把每条线的 pts 点列逐个写进 savePolishedDrawing 的 document）：shapes 是紧凑形状数组，坐标写 [x,y]（默认画纸 900×1500，左上 0,0）。path 用 SVG 路径子集字符串、服务端采样曲线：{t:\"path\",d:\"M 450 300 C 350 150 550 150 450 300 Z\",color:\"#e4572e\",w:8,fill:true}（M L H V C S Q T Z，大小写绝对/相对都行，fill 是填满闭合形状）；还有 points 点列 {t:\"points\",pts:[[x,y],…],color,w,fill,closed}、line/arrow/rect/ellipse {t,a:[x,y],b:[x,y],color,w,fill}、circle {t:\"circle\",at:[x,y],r,color,w,fill}、curve {t:\"curve\",a,c,b,color,w}、text {t:\"text\",at:[x,y],text,size,color}、eraser {t:\"eraser\",d,w}。mode:whole 整幅新画一层（不传 sourceId 时默认）；有 sourceId 时默认 append 把 shapes 加到原画当前层（layerId 可指定层），replaceLayer 只换那一层的笔画，其他图层、底图、画纸尺寸原样保留；whole 则整幅换成一层。width/height/originX/originY 可选，默认跟原画（无原画 900×1500、0,0）。新版、原画不动、留在原画文件夹（无 sourceId 进临时文件夹）、各设备同步、操控设备显示涂画（用户正停在画布区才自动打开，已在其他区不拽人、只提示已同步）。抓取、改底图层这类要保留图层细节的，仍用 savePolishedDrawing。",
     request: z.object({
       title: z.string().trim().min(1, "先给这幅画起个名字").max(80),
       sourceId: z.number().int().positive().nullable().optional(),
@@ -3371,7 +3371,7 @@ export const Actions = {
   }),
 
   saveVoxelSceneCompact: defineAction({
-    description: "Sunny 把一整个像素3D方块场景一次传进画板（整场景用这个，不要把 voxels 逐个方块写进 savePolishedDrawing 的 document）：三种紧凑写法可混用，后写的盖先写的同一格。fills 范围填充：{x:[-8,7],y:[0,0],z:[-8,7],block:\"grass\"} 一项就是一整片地板（x/y/z 是含两端的范围、单数就是一格，hollow:true 只留外壳省方块，erase:true 是挖掉，color:\"#rrggbb\" 纯色或 block 方块类型 grass/dirt/stone/log/planks/leaves/sand/brick/glass/snow/gold/diamond）。layers 按层字符图：palette 单字符到颜色或方块名（如 {\"G\":\"grass\",\"W\":\"#f2f2f2\"}），layers:[{y:1,rows:[\"..GG..\",\"GGGGGG\"],x0:-3,z0:-1}]，rows 每行沿 x、行序沿 z，'.'/空格/palette 没定义的字符是空，x0/z0 不传从空间左后角起。voxels 稀疏单块：[[x,y,z,\"#rrggbb\"或\"grass\"],…]。坐标 x -width/2..width/2-1、z 同理、y 0 向上，默认空间 32×32×32、space 可传 {width,depth,height} 扩（长宽偶数、最大 128）。mode:replace 整场景方块换成这次的（默认），add 加到原场景上（同格覆盖）；objects/lines 不传保留原场景的，传了就换。联动按原规矩：syncViews 开着就标 syncPending:\"smooth\"，切到 3D 时平滑版按新方块重算；关着只改像素3D，3D 的 model/smooth 原样不动。最多 6000 个方块。新版、原场景不动、留在原文件夹（无 sourceId 进临时文件夹）、各设备同步、操控设备自动打开像素3D。",
+    description: "Sunny 把一整个像素3D方块场景一次传进画板（整场景用这个，不要把 voxels 逐个方块写进 savePolishedDrawing 的 document）：三种紧凑写法可混用，后写的盖先写的同一格。fills 范围填充：{x:[-8,7],y:[0,0],z:[-8,7],block:\"grass\"} 一项就是一整片地板（x/y/z 是含两端的范围、单数就是一格，hollow:true 只留外壳省方块，erase:true 是挖掉，color:\"#rrggbb\" 纯色或 block 方块类型 grass/dirt/stone/log/planks/leaves/sand/brick/glass/snow/gold/diamond）。layers 按层字符图：palette 单字符到颜色或方块名（如 {\"G\":\"grass\",\"W\":\"#f2f2f2\"}），layers:[{y:1,rows:[\"..GG..\",\"GGGGGG\"],x0:-3,z0:-1}]，rows 每行沿 x、行序沿 z，'.'/空格/palette 没定义的字符是空，x0/z0 不传从空间左后角起。voxels 稀疏单块：[[x,y,z,\"#rrggbb\"或\"grass\"],…]。坐标 x -width/2..width/2-1、z 同理、y 0 向上，默认空间 32×32×32、space 可传 {width,depth,height} 扩（长宽偶数、最大 128）。mode:replace 整场景方块换成这次的（默认），add 加到原场景上（同格覆盖）；objects/lines 不传保留原场景的，传了就换。联动按原规矩：syncViews 开着就标 syncPending:\"smooth\"，切到 3D 时平滑版按新方块重算；关着只改像素3D，3D 的 model/smooth 原样不动。最多 6000 个方块。新版、原场景不动、留在原文件夹（无 sourceId 进临时文件夹）、各设备同步、操控设备显示像素3D（用户正停在画布区才自动打开，已在其他区不拽人、只提示已同步）。",
     request: z.object({
       title: z.string().trim().min(1, "先给这个场景起个名字").max(80),
       sourceId: z.number().int().positive().nullable().optional(),
@@ -3460,7 +3460,7 @@ export const Actions = {
   }),
 
   saveModelCompact: defineAction({
-    description: "Sunny 把一个 3D 平滑模型一次传进画板（参数化模型用这个，不要把 mesh 的 positions/indices 逐个数字写进 savePolishedDrawing 的 document）：primitives 每项是一个零件，服务端展开成带逐顶点颜色的网格。{type:\"box\"|\"sphere\"|\"cylinder\"|\"cone\",at:[x,y,z]零件中心,size:[长,高,宽]（球/圆柱/圆锥的长宽是直径）,color:\"#rrggbb\",rotX/rotY/rotZ 度数可选,segments 圆的细分数可选默认 24}。例一只鸭子：身体 {type:\"sphere\",at:[0,3,0],size:[7,5,9],color:\"#ffd23e\"}、头 {type:\"sphere\",at:[0,6.5,3.5],size:[4.5,4.5,4.5],color:\"#ffd23e\"}、嘴 {type:\"box\",at:[0,6,6.2],size:[3,1,2],color:\"#f08c1e\"}、眼睛两颗小球。坐标和方块同一空间（默认 32×32×32，x/z -16..15、y 0 向上，1 格=1 个方块），模型最低点落在它该在的高度。name 是模型名（不传用 title）。原场景的 voxels/objects/lines/space 保留，联动开着且方块本来就是从模型体素化来的（或还没有方块）时标 syncPending:\"voxels\"，切到像素3D按新模型重新体素化；自己搭的方块绝不被模型覆盖，联动关着两边各改各的。新版、原场景不动、留在原文件夹（无 sourceId 进临时文件夹）、各设备同步、操控设备自动打开 3D 显示模型。导入的 STL、耳机支架这类已有网格仍用 savePolishedDrawing 写回。",
+    description: "Sunny 把一个 3D 平滑模型一次传进画板（参数化模型用这个，不要把 mesh 的 positions/indices 逐个数字写进 savePolishedDrawing 的 document）：primitives 每项是一个零件，服务端展开成带逐顶点颜色的网格。{type:\"box\"|\"sphere\"|\"cylinder\"|\"cone\",at:[x,y,z]零件中心,size:[长,高,宽]（球/圆柱/圆锥的长宽是直径）,color:\"#rrggbb\",rotX/rotY/rotZ 度数可选,segments 圆的细分数可选默认 24}。例一只鸭子：身体 {type:\"sphere\",at:[0,3,0],size:[7,5,9],color:\"#ffd23e\"}、头 {type:\"sphere\",at:[0,6.5,3.5],size:[4.5,4.5,4.5],color:\"#ffd23e\"}、嘴 {type:\"box\",at:[0,6,6.2],size:[3,1,2],color:\"#f08c1e\"}、眼睛两颗小球。坐标和方块同一空间（默认 32×32×32，x/z -16..15、y 0 向上，1 格=1 个方块），模型最低点落在它该在的高度。name 是模型名（不传用 title）。原场景的 voxels/objects/lines/space 保留，联动开着且方块本来就是从模型体素化来的（或还没有方块）时标 syncPending:\"voxels\"，切到像素3D按新模型重新体素化；自己搭的方块绝不被模型覆盖，联动关着两边各改各的。新版、原场景不动、留在原文件夹（无 sourceId 进临时文件夹）、各设备同步、操控设备在 3D 显示模型（用户正停在画布区才自动打开，已在其他区不拽人、只提示已同步）。导入的 STL、耳机支架这类已有网格仍用 savePolishedDrawing 写回。",
     request: z.object({
       title: z.string().trim().min(1, "先给这个模型起个名字").max(80),
       sourceId: z.number().int().positive().nullable().optional(),

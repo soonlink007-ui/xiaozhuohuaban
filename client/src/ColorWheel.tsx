@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 // Circular colour wheel from the open-source iro.js (@jaames/iro 5.5.2,
 // Mozilla Public License 2.0, https://iro.js.org) — used as a library,
-// licence and credit kept here and in the picker itself.
-import iro from "@jaames/iro";
+// licence and credit kept here and in the picker itself. Imported on
+// demand when the wheel first opens, so it costs nothing at board startup.
+import type iro from "@jaames/iro";
 
 const QUICK = [
   { name: "黑色", v: "#1b2537" }, { name: "白色", v: "#ffffff" },
@@ -32,26 +33,31 @@ export function ColorButton({ color, onColor, label = "选颜色", compact = fal
     const host = hostRef.current;
     if (!host) return;
     setPreview(color);
-    const width = Math.max(180, Math.min(248, window.innerWidth - 148));
-    const picker = iro.ColorPicker(host, {
-      width,
-      color,
-      margin: 14,
-      handleRadius: 11,
-      borderWidth: 1,
-      borderColor: "#ccd6e2",
-      layout: [
-        { component: iro.ui.Wheel },
-        { component: iro.ui.Slider, options: { sliderType: "value" } },
-      ],
+    let cancelled = false;
+    void import("@jaames/iro").then((m) => {
+      if (cancelled) return;
+      const iro = m.default;
+      const width = Math.max(180, Math.min(248, window.innerWidth - 148));
+      const picker = iro.ColorPicker(host, {
+        width,
+        color,
+        margin: 14,
+        handleRadius: 11,
+        borderWidth: 1,
+        borderColor: "#ccd6e2",
+        layout: [
+          { component: iro.ui.Wheel },
+          { component: iro.ui.Slider, options: { sliderType: "value" } },
+        ],
+      });
+      picker.on("color:change", (c: iro.Color) => setPreview(c.hexString));
+      picker.on("input:end", (c: iro.Color) => {
+        if (fromSliderRef.current) { fromSliderRef.current = false; return; }
+        onColorRef.current(c.hexString);
+        setOpen(false);
+      });
     });
-    picker.on("color:change", (c: iro.Color) => setPreview(c.hexString));
-    picker.on("input:end", (c: iro.Color) => {
-      if (fromSliderRef.current) { fromSliderRef.current = false; return; }
-      onColorRef.current(c.hexString);
-      setOpen(false);
-    });
-    return () => { host.innerHTML = ""; };
+    return () => { cancelled = true; host.innerHTML = ""; };
     // The wheel is built once per opening, from the colour at that moment.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);

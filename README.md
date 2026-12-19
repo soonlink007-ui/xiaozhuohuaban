@@ -2,7 +2,7 @@
 
 Xiaozhuo Huaban is a Chinese-language creation board that runs as a Muse space: talk with Muse while you sketch, make pixel art, build 3D, and generate images, video and audio, with all assets managed in one place. It suits learning game development, making small-game assets, and sketching ideas. The original is the universal version: one project auto-adapts to iPhone, iPad, iPad Pro, Mac and Android phones — no per-device clones. Data lives on the cloud machine of your own Muse account; different accounts do not share drawings. A dynamic space has no public share link; to let someone else use it, send them this repository and rebuild it in their own Muse account.
 
-Current version: v4.6 (2026-12-19). New in v4.6: Muse writes whole pictures back through compact actions (savePixelArtCompact / saveSketchCompact / saveVoxelSceneCompact / saveModelCompact) — one compact description, expanded on the server, instead of cell-by-cell data that is slow and can exceed limits; History in the four canvas zones keeps the original tab highlighted and has a "‹ Back" return.
+Current version: v4.8 (2026-12-19). New in v4.6: Muse writes whole pictures back through compact actions (savePixelArtCompact / saveSketchCompact / saveVoxelSceneCompact / saveModelCompact) — one compact description, expanded on the server, instead of cell-by-cell data that is slow and can exceed limits; History in the four canvas zones keeps the original tab highlighted and has a "‹ Back" return.
 
 ## Usage scenario: talk while you draw, Muse sees the same picture
 
@@ -66,7 +66,7 @@ This repository contains no user drawings, photos, audio, databases or secrets; 
 
 小卓画板是一个在 Muse 空间里运行的中文创作工具：一边和 Muse 说话，一边涂画、做像素、搭 3D、生成图片/视频/音频，素材统一管理。适合学游戏开发、做小游戏素材、随手画想法。原始版即通用版，一个项目自动适配 iPhone、iPad、iPad Pro、Mac 和安卓手机，不用为每种设备克隆。数据存在使用者自己 Muse 账号的云机上；不同账号的画作不互通。动态空间没有公开分享链接，想让别人用，把本仓库发给他们，在他们自己的 Muse 账号里重建。
 
-当前版本：v4.6（2026-12-19）。v4.6 新增：Muse 整幅写回走紧凑入口（savePixelArtCompact / saveSketchCompact / saveVoxelSceneCompact / saveModelCompact），整幅一次传、服务端展开，不再逐像素/逐点/逐方块传（慢且会超限）；四画布区历史记录打开时原标签保持反白，左上角「‹ 返回某区」回原状态。
+当前版本：v4.8（2026-12-19）。v4.6 新增：Muse 整幅写回走紧凑入口（savePixelArtCompact / saveSketchCompact / saveVoxelSceneCompact / saveModelCompact），整幅一次传、服务端展开，不再逐像素/逐点/逐方块传（慢且会超限）；四画布区历史记录打开时原标签保持反白，左上角「‹ 返回某区」回原状态。
 
 ## 使用场景：边说话边画，Muse 看同一幅画
 
@@ -123,3 +123,8 @@ This repository contains no user drawings, photos, audio, databases or secrets; 
 - 音频生成方案（音乐六方案、音效五方案）只验证了设置与分组，尚未真发云端生成逐一试听；实际效果以第一次真实生成为准。
 - 多项新版本功能经沙盒验证，未逐项在真机确认；重建后请逐区真机试一遍（画一笔→撤销→刷新→再撤销，是最基本的验收）。
 - 找免费可商用素材时要核对来源页许可（CC0/CC-BY 或明确可商用），核对不了不要用。
+
+## v4.7–v4.8（2026-12-19）
+
+- v4.7：首次打开/更新后不再白板，先显示标签栏和打开提示，超时给出重新打开按钮；3D、照片、音频、实时视频、素材管理、帮助等大区改为点开才加载。
+- v4.8：新版写回不再把已切到其他区的用户拽走，只提示已同步；本机记住最后停留的区；同步轮询失焦继续、切回立即刷新；照片和AI图取图失败自动重试。

@@ -85,7 +85,7 @@ export function PhotoBoard({ onTrace, onEditInSketch, sketchLayers, photoLinkLay
   // 已联动或满 12 层没联动，都把消息显示在开关行里。
   const noteLink = (link: PhotoLinkResult) => onPhotoLinkResult(link);
   const qc = useQueryClient();
-  const state = useQuery({ queryKey: ["photo"], queryFn: () => api.getPhotoState({}), refetchInterval: 3000 });
+  const state = useQuery({ queryKey: ["photo"], queryFn: () => api.getPhotoState({}), staleTime: 0, refetchOnWindowFocus: true, refetchIntervalInBackground: true, refetchInterval: 3000 });
   const current = state.data?.current ?? null;
   const [base, setBase] = useState<HTMLCanvasElement | null>(null);
   const [doc, setDoc] = useState<Doc | null>(null);
@@ -107,6 +107,11 @@ export function PhotoBoard({ onTrace, onEditInSketch, sketchLayers, photoLinkLay
   const [hist, setHist] = useState<{ past: number; future: number }>({ past: 0, future: 0 });
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const knownRef = useRef("");
+  // The photo version actually on the canvas, for the 更新中 hint, and
+  // a sequence guard so a slow fetch of the previous photo can never
+  // land after — and overwrite — the newer one (v4.8).
+  const [loadedKey, setLoadedKey] = useState("");
+  const loadSeqRef = useRef(0);
   const chainRef = useRef<Promise<unknown>>(Promise.resolve());
   const dragRef = useRef<{ x: number; y: number; pts: { x: number; y: number }[] } | null>(null);
   const [draft, setDraft] = useState(0);
@@ -216,26 +221,42 @@ export function PhotoBoard({ onTrace, onEditInSketch, sketchLayers, photoLinkLay
     if (!current?.imageUrl) return;
     const key = `${current.id}:${current.updated_at}`;
     if (knownRef.current === key) return;
-    knownRef.current = key;
-    const img = new Image();
+    const seq = ++loadSeqRef.current;
     const counts = state.data?.history ?? { past: 0, future: 0 };
-    img.onload = () => {
-      const c = document.createElement("canvas"); c.width = img.naturalWidth; c.height = img.naturalHeight;
-      c.getContext("2d")?.drawImage(img, 0, 0);
-      setBase(c); setHist(counts); setAdj({ b: 100, c: 100, s: 100 }); setFilter(""); setCropRect(null);
-      try {
-        const d = JSON.parse(current.document) as Doc;
-        setDoc({ ...d, width: c.width, height: c.height });
-      } catch { setDoc({ kind: "photo", width: c.width, height: c.height }); }
-      setFileName(current.title.replace(/[\\/:*?"<>|]/g, "") || "我的照片");
+    const snapshot = current;
+    // Retry a failed fetch instead of remembering the key as seen:
+    // marking it before the picture arrived is how the photo area
+    // stayed on the previous picture for good (v4.8). The sequence
+    // guard drops any attempt a newer photo has superseded.
+    const attempt = (n: number) => {
+      if (loadSeqRef.current !== seq) return;
+      const img = new Image();
+      img.onload = () => {
+        if (loadSeqRef.current !== seq) return;
+        knownRef.current = key;
+        setLoadedKey(key);
+        const c = document.createElement("canvas"); c.width = img.naturalWidth; c.height = img.naturalHeight;
+        c.getContext("2d")?.drawImage(img, 0, 0);
+        setBase(c); setHist(counts); setAdj({ b: 100, c: 100, s: 100 }); setFilter(""); setCropRect(null);
+        try {
+          const d = JSON.parse(snapshot.document) as Doc;
+          setDoc({ ...d, width: c.width, height: c.height });
+        } catch { setDoc({ kind: "photo", width: c.width, height: c.height }); }
+        setFileName(snapshot.title.replace(/[\\/:*?"<>|]/g, "") || "我的照片");
+      };
+      img.onerror = () => {
+        if (loadSeqRef.current !== seq) return;
+        if (n < 6) setTimeout(() => attempt(n + 1), 1200 * (n + 1));
+        else setErr("最新这张照片一时读不出来，画板会继续自动重试；也可以换一张或重新上传。");
+      };
+      // The current picture keeps one blob key across edits and undos, so a
+      // cached copy would show the wrong step: always read it fresh.
+      void fetch(snapshot.imageUrl ?? "", { cache: "no-store" })
+        .then((r) => (r.ok ? r.blob() : Promise.reject(new Error("photo"))))
+        .then((b) => { if (loadSeqRef.current === seq) img.src = URL.createObjectURL(b); })
+        .catch(() => { if (loadSeqRef.current === seq && snapshot.imageUrl) img.src = snapshot.imageUrl; });
     };
-    img.onerror = () => setErr("这张照片读不出来，换一张或重新上传。");
-    // The current picture keeps one blob key across edits and undos, so a
-    // cached copy would show the wrong step: always read it fresh.
-    void fetch(current.imageUrl, { cache: "no-store" })
-      .then((r) => (r.ok ? r.blob() : Promise.reject(new Error("photo"))))
-      .then((b) => { img.src = URL.createObjectURL(b); })
-      .catch(() => { if (current.imageUrl) img.src = current.imageUrl; });
+    attempt(0);
   }, [current]);
 
   const filterCss = `brightness(${adj.b}%) contrast(${adj.c}%) saturate(${adj.s}%) ${filter}`.trim();
@@ -280,7 +301,7 @@ export function PhotoBoard({ onTrace, onEditInSketch, sketchLayers, photoLinkLay
     chainRef.current = chainRef.current.then(async () => {
       try {
         const r = await api.autosavePhoto({ id, document: JSON.stringify(full), imageBase64: enc.imageBase64, mimeType: enc.mimeType, commit: commitEdit });
-        knownRef.current = `${id}:${r.saved_at}`; setHist(r.history); noteLink(r.link); setMsg("已自动保存，Sunny 能看到最新样子");
+        knownRef.current = `${id}:${r.saved_at}`; setLoadedKey(`${id}:${r.saved_at}`); setHist(r.history); noteLink(r.link); setMsg("已自动保存，Sunny 能看到最新样子");
       } catch { setErr("自动保存没成功，照片还在屏幕上，再改一下或重新打开会再试。"); }
     });
   };
@@ -547,6 +568,9 @@ export function PhotoBoard({ onTrace, onEditInSketch, sketchLayers, photoLinkLay
                 </button>
               </div>
             )}
+            {loadedKey !== `${current.id}:${current.updated_at}` && (
+              <p role="status" className="mb-2 rounded-xl bg-[var(--surface)] px-3 py-2 text-sm font-bold">正在更新到最新照片…</p>
+            )}
             <div className="relative rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-2">
             <canvas ref={canvasRef} aria-label="当前照片" role="application"
               className="h-auto w-full touch-none rounded-lg bg-white"
@@ -595,6 +619,9 @@ export function PhotoBoard({ onTrace, onEditInSketch, sketchLayers, photoLinkLay
               </button>
             </div>
           </>
+        )}
+        {current && !(base && doc) && (
+          <p role="status" className="mb-2 rounded-xl bg-[var(--surface)] px-3 py-2 text-sm font-bold">正在打开最新照片…</p>
         )}
         {!(current && base && doc) && (
           <div className="mb-3 [&>div]:mt-0">

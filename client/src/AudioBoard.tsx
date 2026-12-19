@@ -175,7 +175,7 @@ function Waveform({ url }: { url: string }) {
 
 export function AudioBoard() {
   const qc = useQueryClient();
-  const state = useQuery({ queryKey: ["audio"], queryFn: () => api.getAudioState({}), refetchInterval: 3000 });
+  const state = useQuery({ queryKey: ["audio"], queryFn: () => api.getAudioState({}), staleTime: 0, refetchOnWindowFocus: true, refetchIntervalInBackground: true, refetchInterval: 3000 });
   const current = state.data?.current ?? null;
   const [doc, setDoc] = useState<Doc | null>(null);
   const [msg, setMsg] = useState(""); const [err, setErr] = useState(""); const [busy, setBusy] = useState("");

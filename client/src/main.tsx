@@ -9,6 +9,9 @@ const rootEl = document.querySelector<HTMLElement>("[data-generated-space-root]"
 if (!rootEl) {
   throw new Error("missing generated space root element");
 }
+// Drop the 打开中 shell from index.html (tab bar + 正在打开) now that the
+// bundle has arrived and React is about to paint the real board.
+rootEl.replaceChildren();
 
 // If you edit this file: keep `<QueryClientProvider client={spaceQueryClient}>`
 // wrapping the app (every space shares the SDK's QueryClient), and keep

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { OneScreen, setFailureNoticeText } from "@hatch/space-sdk/client";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
@@ -59,20 +59,17 @@ type DitherPattern,
 type Symmetry,
 } from "./pixelTools";
 import { PixelToolsSheet } from "./PixelToolsSheet";
-import { ThreeBoard, type BlockChoice, type BoardCamera, type ThreeSelection, type ThreeTool } from "./ThreeBoard";
+import type { BlockChoice, BoardCamera, ThreeSelection, ThreeTool } from "./ThreeBoard";
 import { DeviceSettings, boardDeviceId, inferredDevice, type DeviceControl } from "./Devices";
 import { parseStl, smoothVoxels, voxelizeImage, voxelizeMesh } from "./meshTools";
 import { blockThumb } from "./voxelBlocks";
 import { EARPHONE_NAME } from "./earphoneModel";
-import { PhotoBoard, decodeImageFile, encodeImageCanvas } from "./PhotoBoard";
+// PhotoBoard itself is lazy below; its decode helpers are imported on
+// demand inside importSketchImage so 照片区 code stays out of first paint.
 import { AiLinkPanel } from "./AiLink";
 import { HistoryPanel } from "./History";
 import { grabLayerRegion, pointInRegion, recolourRegion, rectRegion, regionBounds, type SketchSelection } from "./sketchSelection";
-import { AudioBoard } from "./AudioBoard";
-import { LiveVideo } from "./LiveVideo";
 import { ColorButton } from "./ColorWheel";
-import { HelpPanel } from "./Help";
-import { AssetManager } from "./AssetManager";
 import {
 BLOCKS,
 FLOOR_EXPAND,
@@ -98,6 +95,26 @@ type ThreeDoc,
 
 const FIELDS = actionFields<typeof Actions>();
 setFailureNoticeText(() => "没弄好，请再试一次。");
+
+// Heavy zones load on first open, not at first paint: 3D pulls in three.js,
+// 音频区 pulls in wavesurfer, and 素材管理/帮助/照片区/实时视频 are each a
+// large panel the opening 涂画 screen never shows. Keeping their module
+// code (and those libraries) out of the startup path is what lets the tab
+// bar and canvas appear quickly on a phone, especially the first open
+// after an update when nothing is cached. Each zone still unmounts when
+// you leave it, exactly as before; only its first open waits a beat,
+// covered by the 正在打开这个区 fallback at each use site.
+const ThreeBoard = lazy(() => import("./ThreeBoard").then((m) => ({ default: m.ThreeBoard })));
+const PhotoBoard = lazy(() => import("./PhotoBoard").then((m) => ({ default: m.PhotoBoard })));
+const AudioBoard = lazy(() => import("./AudioBoard").then((m) => ({ default: m.AudioBoard })));
+const LiveVideo = lazy(() => import("./LiveVideo").then((m) => ({ default: m.LiveVideo })));
+const HelpPanel = lazy(() => import("./Help").then((m) => ({ default: m.HelpPanel })));
+const AssetManager = lazy(() => import("./AssetManager").then((m) => ({ default: m.AssetManager })));
+const zoneLoading = (
+  <div className="flex h-full min-h-40 items-center justify-center px-4 py-10" role="status">
+    <p className="text-sm font-semibold text-[var(--dim)]">正在打开这个区…</p>
+  </div>
+);
 
 type Mode = "sketch" | "pixel" | "three";
 type SketchTool = "pen" | "line" | "rect" | "ellipse" | "curve" | "arrow" | "text" | "eraser" | "select" | "move";
@@ -229,8 +246,8 @@ const COMMON_FUNCTION_IDS: Record<CommonArea, string[]> = {
 };
 
 
-// Version rule: current v4.6, +0.1 every update. v4.6 整幅画一次传进来，不再一个点一个点念。以前 Muse 在聊天里生成一幅 32×32 像素画，要把 1024 格颜色逐个写进写回数据，7K、16K 两次都超了输出限、传不过来，最后只能降到 16×16。问题不在云机收不下（整幅才几 KB，一个小文件），在传法：一格一格、一笔一笔点列、一个一个方块、网格一个一个数字。现在四个区都有整幅一次传的入口，服务端展开：像素2D 传调色板加每行一串字符（32×32 约 1KB）；涂画传紧凑形状，曲线一条 path 字符串、服务端采样，闭合形状能填色，还能加到原画某一层或只换那一层、其他图层底图不动；像素3D 传范围填充（一条就是一整片地板/一面墙，空心只留外壳）和按层字符图；3D 平滑模型传参数化零件（身体、头、嘴各一项），服务端展开成网格。保存规矩和以前一样：新版本、原作不动、留在原文件夹（全新的进临时文件夹）、各设备同步、当前操控设备自动打开对应区；像素3D/3D 联动照旧（开着标待同步、切过去另一边跟上，关着各改各的，自己搭的方块不被模型覆盖）。AI图本来就是一句话提示词、照片视频音频本来就是整个文件传，没有这个毛病，不用改。历史记录也修了：以前在涂画区点右下角「历史记录」，顶部涂画标签的反白就没了，界面里也没有返回的地方，回不到进入前的状态；现在四个画布区打开历史记录时原标签保持反白，左上角有明显的「‹ 返回涂画/像素2D/3D/像素3D」，点了回到进入前那个区的原状态，不换作品、不改内容。 v4.5 音色包：提取一次，以后直接选音色包念文字。以前音色存在那个声音里、没有单独的文件，跟着声音走，每次念文字都要选回原声、重新提取。现在音频区有「音色包 · 选取音色念文字」：在声音列表里选中一段本人或家人说话的声音（安静、几十秒最好），起个名字、勾上声音本人同意，点「提取选中声音的音色，制作音色包」。提取快不快？只要几秒，不用等好长时间：画板在手机上挑出最清楚的一段人声（最多 30 秒，太短太安静会明说做不出来）、清成合成工具要的格式、量出音高这些特征封进包里，不用训练模型；慢的是念文字那一步合成，云机第一次装合成工具可能要等好一会儿，装好以后再念就快得多。说实话：现在的音色合成工具都是靠一小段参考声认人的，纯特征数据只对某一个模型有用、换个工具就废了，所以包里封着那段处理过的参考声和量出的特征——但原声文件从此不用保留，删掉也能用，也不用每次从音频文件提取。音色包是一个文件，属于音频区：素材管理「音频区」文件夹下面加了一个「音色」子文件夹专门放音色，包直接做进那里、永久保存，不进临时文件夹挨 7 天期限；行上写着音色包，能像别的作品一样移动、复制、收藏、删除（进临时文件夹垃圾桶），落在临时文件夹时勾选后「一键放到相应的目录」就方便地转回音频区的音色子文件夹；也能整包下载成一个文件备份，以后再「导入音色包」导回来。选取音色：音色包列表多选一，点圆圈选一个（记住选择、各设备一样，从素材管理点开一个包也是选中它回音频区），输入文字点「用选中的音色包念这段字」就行，念好的是声音列表里新的一条、不会自动选中，音色包原样留着反复用。只做本人或家人的声音、必须声音本人同意，不得冒充真人、名人或拿去骗人；云机合成工具装不上或跑不动会如实写清试了什么、卡在哪一步，绝不拿通用语音变个调冒充这个音色，音色包还留着以后能再试。 v4.4 转文字有了自己的文字区域，就在处理模块下面。转出来的文字如果是一篇很长的文章，塞在声音列表里不好看、也把列表撑乱；现在点了「转文字」，「跟 Muse 说怎么处理」这个模块的正下方马上新出现一个「转出来的文字」区域，先写着正在转、转好了全文就显示在这里，转好后全文就放在这个区域里，标着是哪个文件、多少字，文章再长也在区域的框里上下拖着看，下面的功能不被顶走，声音列表里一条还是一行文件、干干净净。文字跟着被转的那个文件走：选回这个文件，文字区域还在；选别的文件，就显示那个文件自己的文字（没转过就没有这个区域）；再转一次，转的时候下面先留着上次转的。聊天里跟 Muse 说转文字也一样放这里。原文件照旧不动。 v4.3 声音列表收成固定高度的小框，说明收进小问号，修改出来的新项不自动选中。文件可能会非常多，以前列表能占大半屏、把下面的功能顶到看不见；现在声音列表是一个固定高度的小区域（不管几个文件都这么高），在框里上下拖就能显示下面或者上面的内容，下面功能的位置不再被顶走；每一项也收紧成两行（名字一行、是什么/时长/格式/时间/来历一行），试听和删除还在右边。每项前面是一个多选一的圆形选项：点一下中间就有一个小点，就选择了这一项，好多个文件里只能选一个，下面全部功能都对选中的这一项操作。对选择的项做了修改——自己剪切、拼接、混音、音量变速、降噪，还是让 Muse 处理、去背景音、变调、转码——列表里就多出一个修改的项，但是新多出来那个还没有选中，只是多了一个项，选中的还是原来那个；想听新的或接着改新的，点它前面的圆圈选中它进行其他操作，这都是由用户控制的，画板不再替用户改选中。生成音效/音乐、找免费可商用也一样不抢选中；只有自己录音或上传一个新文件进来时才选中刚进来的这个。原始数据照旧绝不覆盖。界面也收紧了：声音播放下面的说明比较占空间，现在每块功能标题旁边有一个小问号图标，默认说明不显示，点一下才显示那些说明、再点收起（游戏音效/音乐、方案对比、人声分离·变调·音色、用这个音色念文字、自己编辑、下载到本地，还有最下面的音频区说明都是这样）；卡片和按钮的空隙也压小、波形压矮，功能和说明都好用，功能一个没少。 v4.2 音频区最上面有了声音列表，原始声音永远不被覆盖。以前自己剪切、降噪、变速这些手动编辑是直接改当前这段的：重新对这段声音做一次处理，之前的就被覆盖了，原始数据就没了；Muse 处理的和生成的虽然各存一份，却只在最下面一行行小按钮里，看不清哪条是哪条。现在音频区重新排版，最上面就是管理音频文件的「声音列表」，录音和上传音频也在这条上：一条文件一条文件，原始录音、上传原文件、每一次处理后的、新生成的音效和音乐、找来的免费可商用都各是一条，每条写清它是什么、时长、格式和时间，处理后的还写着由哪个文件处理、做了什么，配合选中的声音生成的也写着配合的是哪个；每条能直接试听，也能单独删除（进临时文件夹这个垃圾桶，期限内能找回，其他条不动）。列表里是多选一：好多个文件在里面，但只能选一个（圆点单选，不是多选勾选），选中的那条框起来、写着「选中的」。下面全部功能都对选出的这个文件操作——波形播放、让 Muse 按一句话处理、转文字、给视频配音、人声分离、变调、用这个音色念文字、自己剪切拼接混音音量变速淡入淡出均衡降噪、生成音效音乐时配合的声音、下载到本地，全是选中的这个。原始数据留着：录音和上传进来就是原始文件，之后不管自己编辑还是 Muse 处理（转码也算），处理好的都另存成列表里新的一条并标明来历，绝不覆盖原文件；新生成的音效、音乐和找来的也都各自一条保留下来。用户可能要拿同一段原始声音试各种处理、生成音效、生成音乐：处理得不满意，选回原始文件换种处理再来，以前每一次的效果也都还在列表里能选回来听、接着改。自己编辑或 Muse 处理好会自动选中新条马上能听（Muse 处理期间你已经选了别的文件就不抢）；生成音效音乐时选中不被抢走，还是原来那个文件，所以换方案再生成仍然配合同一段声音，合要求的再在列表或「方案对比」里选中它。设置里的「配合录制的声音」改成「配合选中的声音」：以前按最近一段录音配，现在按列表里选中的那个文件配，选哪个就是哪个。保留期限还是原来的规矩：新文件先在临时文件夹（默认 7 天，处理后的跟着原文件所在文件夹走），想永久留就在素材管理里移到「音频区」默认文件夹、自建文件夹或收藏。以前已经有的音频也都进列表，按它们原来的记录标出是原始的、处理后的还是生成的。 v4.1 生成音乐和音效可以选方案，还能几个方案一起生成来对比，界面还是原来那样简洁。以前点「生成音乐」只有一种做法，效果不满意也只能再点一次碰运气。现在「找免费可商用」按钮右边那个空位置加了一个小设置图标，选项全放在设置里面，主界面不堆东西：点开最上面是「配合录制的声音」，默认勾上、也可以把勾去掉——勾着时，生成音效、生成音乐、找免费可商用这三个选择都跟录制的声音配合着用，按最近一段录音的时长、音量和内容来配（音乐盖得住录音、音量压在录音下面不抢人声，音效长短音量配得上，找免费的也按录音的气氛挑），录音本身一点不动，没有录音就按描述单独做；下面是「音乐生成方式」六个可多选：旋律合成（主旋律加和弦、低音、轻鼓，普通关卡背景音乐）、8-bit 芯片音（方波和噪声鼓，老游戏机那种复古声）、钢琴式（钢琴式合成音色加分解和弦，抒情干净）、环境氛围（长音垫底慢慢变，没有强节拍）、电子节奏（合成贝斯、鼓机节拍、快速琶音，推进感强）、管弦式编排（弦乐式长音加铜管式主旋律，气势大）；再下面是「音效生成方式」五个可多选：写实合成（模拟金属、木头、水、风）、8-bit 复古、卡通夸张、界面提示音、电影感。勾几个就按同一描述独立生成几段、互不覆盖（每组至少留一个，默认音乐旋律合成、音效写实合成），选择会记住、各设备一样；都是 Muse 在云机上用不同音色和做法真正合成的，不是真人演奏或真实录音、也不是换个标题交差，音乐没写时长默认约 30 秒、能循环。生成好的排在下面的「方案对比」里：同一描述的各个方案在一起，每段写清方案名和时长（配合录音做的也标出来）、都有播放键逐段试听（播一段时其他自动停），还没好的写着正在生成，没做出来的写清原因；看哪个合要求，点「打开这段」就打开成当前音频去编辑或下载。生成后描述还留着不清空：效果不满意，点设置图标换几个方案再生成就行，不用重打描述，之前的几段也不会被覆盖，后补的方案按同一描述排进同一组对比。想长留挑中的那段，照旧在素材管理里移到「音频区」默认文件夹、自建文件夹或收藏。 v4.0 音频区的「让 Sunny 马上生成」改成「让 Muse 生成」：这个画板可能换成其他人在用，每个人的助手名字不一样，所以音频区里看得见的文字——生成按钮、去找免费可商用的、跟 Muse 说怎么处理、正在处理这些提示——都统一写 Muse，不写某个人的助手名字。只是文字，生成、找免费可商用、云机处理这些功能一点没变。 v3.9 素材管理勾选作品就能复制、移动、删除，文件夹也能整个操作，还有返回上一层。以前勾选后操作栏埋在列表最下面、看不见，也没有复制；现在只要勾选了作品，屏幕最下面就固定出一条操作栏——复制、移动、删除、清空选择在第一排，批量下载、加标签、收藏这些在下面。停在「全部」、进到任何一个文件夹（默认文件夹、自建文件夹、子文件夹、临时文件夹）、未分类和搜索结果里都一样有这些操作。点复制或移动，先选目的地文件夹（临时文件夹、九个默认文件夹、自建文件夹和子文件夹、未分类都能选）。复制的是一份独立副本，内容、图片/视频/音频文件、标签、收藏、撤销历史都跟着，改副本不动原件；复制到自己所在的文件夹会起「副本」名。目的地里面如果已经有一样名称的文件，不会自己盖掉：逐个弹窗，写清文件名，问你是否替换这一个——「替换这一个」或「不替换，跳过这一个」；有好多个重名时，弹窗里还有一个勾选项「后面遇到重名的也这样处理」，勾上后面就不再一个个问，不勾就一个个问，弹窗上也写着这是第几个。移动和复制一个规矩。被替换掉的旧文件不是销毁，放进临时文件夹，默认 7 天内还能找回；取消整个复制/移动就什么都没动。电脑上把作品拖进文件夹也走同一条重名询问。删除直接删，不弹窗：勾选了点删除马上删进临时文件夹这个垃圾桶（收藏的和已经在垃圾桶里的照旧跳过并告诉你），期限内能找回；临时文件夹里「永久删除选中的」因为找不回，仍先写清数量再确认。文件夹点「操作」可以连同子文件夹和里面的全部内容整个复制、移动或删除：复制到和移动到都要先指定目标文件夹（最外层或别的文件夹，不能放进它自己或它的子文件夹）；目标文件夹下面如果有相同名称的子文件夹，就把里面的内容合并进去（同名子文件夹也一路合并，没有的子文件夹照样过去），合并过程中文件有重名，一样逐个弹窗问是否替换、一样有「后面遇到重名的也这样处理」的勾选项，被替换的旧文件进临时文件夹，移动时没替换的还留在原文件夹里；「删除整个文件夹（连里面的内容）」直接删，内容进临时文件夹、期限内能逐个找回，只删文件夹、作品移到上一级的旧按钮还在。临时文件夹和九个默认文件夹是系统自带的，可以整个复制，不能移动或删除。进到文件夹后路径最前面有「‹ 返回上一层」，点一下回到上一层文件夹，最外层就回到全部；路径上的每一级照样能直接点。 v3.8 素材管理最下面的作品改成一行一个：「全部」下面确实是所有作品，包括临时文件夹、九个默认文件夹、自建文件夹和未分类里的，以前是大缩略图网格，作品多了要拖很久；现在一进来就是一行一个——勾选框、能分辨是谁的小图、名字、类型/大小/时间/标签、在哪个文件夹和还剩几天自动删除，右边下载（已删除的是找回）和管理，标题写清「含各文件夹」。进到某个文件夹、搜索结果也都是一行一个；想看大图点「网格」还在。排序补了按名称（文件名，中文按拼音、数字按数值）和按类型（标签顺序分组、同类型按名称），类型筛选保留——先筛再排；搜索、多选、移动、拖拽都没变。 v3.7 新建文件夹弹窗里的确认按钮改成「创建」：点「新建文件夹」（或「新建子文件夹」）弹出的界面里，填好名字后点的那个按钮以前写「建好」，现在明着写「创建」。只是按钮文字，建文件夹、同时建角色/物品/怪物/场景子文件夹、默认永久保存这些功能一点没变。 v3.6 「管理临时文件夹中的内容」改成一行一个：以前是大缩略图卡片，一页显示不了多少个；这里是来挑选内容的，不用仔细欣赏图，现在每个内容占一整行——勾选框、一个能分辨是谁的小图、名字、类型/大小/时间/标签和还剩几天自动删除，点哪一行就勾选哪一个，同一页能看多得多的内容。上面说明也收短、「一键放到相应的目录」和「永久删除选中的」并排，给列表让地方。搜索、全选、一键按区放到相应目录、永久删除选中的确认都和以前一样，其他地方的网格/列表没动。 v3.5 「管理」按钮改成「管理临时文件夹中的内容」，操作收清爽了。素材管理最上面那个按钮以前只有「管理」两个字，现在明着写「管理临时文件夹中的内容」（手机上和「清空临时文件夹中的内容」并排各占一半，不挤出屏幕）。点开只看临时文件夹，勾选内容后点「一键放到相应的目录」，每份就按自己的区分别放进涂画、像素2D、3D、像素3D、AI图、照片区、视频区、音频区、实时视频区相应的目录（默认文件夹，永久保存、不自动删除；3D 场景按现在显示的是平滑 3D 还是像素3D，已删除的放出去就是找回，没勾选的不动）；不要的仍可以「永久删除选中的」，同样先写清数量、大小、收藏和不能删的再确认。这个按钮里面不再选自建文件夹：放进相应目录后点「完成」回到全部，进一步进到这些目录里面对内容做操作，这时候选中内容点「移动」（或单个内容「管理」里点「移动到文件夹」），再移到用户自己建的文件夹。 v3.4 素材管理可以一键清空临时文件夹。以前只有到期后「现在清理」和垃圾桶里单个作品的「彻底删除」，没有类似清空垃圾桶的操作；现在素材管理最上面「临时文件夹 · 7 天自动删除」按钮旁边就有「清空临时文件夹中的内容」。点一下先看清会永久删除多少个、约释放多少空间，其中已经点过删除的和还没点删除的临时内容各多少个，里面有收藏也会明着写出来；确认了才真删，文件和撤销记录一起销毁、找不回，取消什么都不动。临时文件夹里也放着新建和正在打开的内容，所以正在打开、正在使用或处理中的会留下，被保留作品或其撤销记录引用的原图也留下，确认框会写清各留多少个，这样不会把当前画布清掉，也不会让项目作品缺图；等它们不再使用后，再清空就能删。其他文件夹和未分类不动，确认后刚进来的新内容也不会被这次删掉。清空按钮右边还有「管理」：点一下弹出临时文件夹管理界面，只看临时文件夹，勾选内容后可以选择性永久删除（同样先写清数量、大小、收藏和不能删的，再确认，没勾选的不动），也可以转移到其他文件夹或未分类（已删除的转出去就是找回，按新文件夹期限走）；单个临时内容在自己的「管理」里也能转移。素材管理原来的「新建项目」改显示为「新建文件夹」，避免歧义，建文件夹和子文件夹的功能不变。素材管理还有九个和内容标签区一一对应的默认文件夹：涂画、像素2D、3D、像素3D、AI图、照片区、视频区、音频区、实时视频区，按标签顺序排在临时文件夹后面，永久保存、不自动删除，名字不改、不能删，可以建子文件夹。新建和删掉的内容仍先按原规矩进临时文件夹，已有作品不会自己乱搬；在清空按钮右边的「管理」里勾选后点「转移到对应默认文件夹」，每份就按自己现在的区一键分别归位（3D 场景按现在显示的是平滑 3D 还是像素3D），已删除的转出去就是找回；也可以自己选默认文件夹、自建文件夹或未分类。 v3.3 AI图历史和联动都不用弹窗，旧内容自动进临时文件夹：每条 AI 历史都是生成的内容和当时的提示词放在一起（风格、尺寸、时间也跟着），同一提示词抽出的不同图各是一条。点一条历史直接换：换之前当前正在编辑的提示词、风格、尺寸和图片先自动放进临时文件夹成一条「覆盖前留下的」AI 历史（还没生成过的修改也留得住，本来原样在临时文件夹不重复存），再把当前大图、提示词、风格和尺寸换成点选的那条，默认 7 天内能选回来；再生成、清空之前也先自动留住当前内容。AI图和涂画单向联动开关（AI图区，默认关着）：因为 AI图有提示词、笔画变不回提示词，只从 AI图把内容导到涂画区，涂画永不反过来改 AI图/提示词/历史；AI区开关那里可选图层（默认底图、最底下，也可选当前涂画已有图层；只换选中的那个图层，其他图层包括底图都保留不动，描摹半透明），开着时当前图、新生成的和点选历史的那张导到所选层，改设置时当前图也按新层直接联动，手动「放到画板继续画/半透明描摹」走同一条路。联动不需要确认，并解决冲突：只换选中的那个图层，其他图层包括底图都保留不动；选中图层原来有内容，只把那一层旧内容单独放进临时文件夹，不把整幅涂画扔进临时文件夹，原作品点撤销也能退回。这样能在底图之上再放 AI图。涂画联动在照片区和 AI图之间二选一，两个开关默认都关着，打开一个、原来开着的另一个自动切成关闭，两个开关旁边和拨动消息里都说明。联动开关不放在涂画区（涂画底栏原来那个照片小开关去掉），只放在 AI区和照片区，涂画信息区只写当前联动状态。照片新拍/上传/打开/实时帧/Muse 后台新版/手动描摹也一样直接联动，只换选中层、那一层旧内容单独进临时文件夹；改已在所选层里的同一张，那一层跟着变、笔画不动。照片区开关那里同样可选图层（默认底图、最底下，已有层只换选中的那个图层、其他图层包括底图都保留不动，开着时改设置当前照片也直接联动）；照片区去掉重复的涂画标注/加文字，点「去涂画区编辑当前照片」在涂画区画线、形状、文字、橡皮，笔画留在涂画图层不写回原图，照片区只留裁剪、旋转、翻转、马赛克、局部模糊、调色和撤销。v3.2 照片和涂画联动有了看得见的开关（照片区一整行、涂画底栏小开关，同一个开关，默认关着，状态写明开还是关）：关着时拍照、上传、打开别的照片、改照片都不会动涂画——以前底图层直接指着照片、照片原地改了涂画会跟着变（页面缓存着，常常重开才看得见），现在改照片之前服务端先把垫着这张的涂画换成冻结副本。开着时当前照片垫到涂画笔画下面，新拍/上传/打开的、实时帧进照片区的、Muse 改好的新版自动联动过去，改已经在涂画里的这张底图跟着变、笔画不动。每次新照片联动过去或点「涂画描摹」之前，涂画原来的整幅先放进素材管理临时文件夹（标题带「联动前」，期限从这一刻起算默认 7 天），绝不直接覆盖丢失；期限内去临时文件夹点开就能选回来继续画，提到其他文件夹或收藏长留。涂画满 12 层又没有联动层时不联动、不改原内容，明着告诉用户。v3.1 顶部标签把像素3D和3D的位置交换：涂画、像素2D、3D、像素3D——真实的在前，像素的紧跟在后面，两组一个规矩；素材管理的类型筛选同序。只是位置，两个区的内容、联动和操作一点没变。v3.0 照片上那个「上下拖」把手去掉（不是缩小了事）：它挡住了照片很大一块，框选裁剪右边看不见也框不过去。上下拖界面改双指点住照片拖（第二根手指落下作废单指在拖的框/笔迹/待落文字，等确认的裁剪框不动），单根手指不拖界面、留给裁剪框选和标注；照片左右小小空白（边框+页边空条）正中央各一个 18px 小拖动把手（箭头+防滑纹），与照片零重叠、不覆盖内容区，单指拖哪个都滚界面。照片上不浮任何东西，工具提示改成照片上面单独一条带「取消/退出」键；点工具键自己回到照片（加文字没写字先留在下面）。v2.9 照片裁剪有了确认键：以前裁剪是松手直接生效、根本没有确认按钮，框选完找不到确认。现在点「裁剪」界面自己回到照片，照片上出提示；在照片上按住拖出要保留的框，松手不裁，框留着、框外压暗，屏幕下方固定出现「取消」和「确认裁剪」（写着框的尺寸，不用拖界面去找），点了确认才真裁并自动保存，取消照片没动，不满意直接重新拖一个框，裁错了撤销能回来；马赛克/模糊还是松手生效。v2.8 临时文件夹就是垃圾桶：所有区点删除整份内容（照片、录音/音频、实时帧，素材管理里的涂画/像素/3D/AI图/视频等任何作品）都不是马上销毁，整份原样放进素材管理临时文件夹、标上已删除、从自己那个区消失，期限从点删除那一刻起算（默认7天，设置改过按实际天数）；拍了一张不合适删掉、后面拍的还不如第一张，就去临时文件夹点开找回（卡片上有「找回」，点图是找回并打开，提到其他文件夹或收藏也算找回），七天没找回没提走每日清理才真删，收藏过的点删除也一样，还垫在底图层里的原图先不自动删；垃圾桶里也能明着彻底删除，到期清理是真删不再进一遍垃圾桶。画布里橡皮/删选区图层方块靠撤销，实时帧滚动100张和视频新版覆盖旧版是自动轮换、不进垃圾桶。照片区右边加拖拽把手：照片占满内容区时点住写着「上下拖」的小把手向上拖，下面的信息提示词和功能跟着手指拉出来，向下拖回来、点一下往下看一截；照片区最下面的说明也写清把手和删除进临时文件夹七天找回。v2.7 照片区顺序重排：有照片时照片在内容最上面（拍照/上传/打开版本后界面自己拉回最上面，不用往上拖；照片本身先不做点住拖拽，点住边框上下拖拉界面），没照片上面什么都不显示、不占空白；照片下面先是拍摄信息（手机拍摄、日期、尺寸、原图/手机摄像头）和删除键（有照片才显示），接着是针对这张照片的提示词框（「跟 Muse 说怎么改」+「让 Muse 按这句改」），用户打字自动存、Muse 在聊天里用 setPhotoPrompt 放内容或改那句，同一份文字两边都能看能改，正在打的字不被顶掉；功能在提示词下面，说明文字移到所有功能最下面。v2.6 AI图清空与抽卡历史：「清空提示词」同时收起当前效果图（提示词和当前图一起同步清空，风格尺寸不动，生成过的图不删）；同一提示词可反复「再生成一张」，服务端每次新建独立图片、绝不覆盖前面的，重复生成时要求换构图/视角/细节；生成过的图全部在下方按缩略图网格显示（手机3列、大屏更多列），点缩略图就选中喜欢的那张成当前大图，提示词风格尺寸一起回来，对比保留。v2.5 初始化确认改成弹出对话框：不管从上面那条「用户自选工具栏」、工具箱点「初始化」，还是尺寸行下点「清空并恢复默认」，都在当前界面上弹出对话框，写清旧内容去向和按本机算出的新尺寸，下面两个选项「取消」/「确认清空并恢复默认」；不再跳回左下角「工具」界面再滚过去：手机上工具抽屉自动让开、对话框直接弹在画布上，取消什么都不动、直接回画布，不用再点收起，四个区都一样，存旧失败的原因也写在对话框里可以重试；初始化功能本身（旧内容先放临时文件夹、一键清空、按本机画布区定尺寸）不变。v2.4 工具箱里使用和打勾分开：每个工具/功能左边是名字、右边是独立小框，点名字直接用（工具马上选中，手机抽屉收起回画布；初始化直接打开并滚到清空并恢复默认确认，不用先选进工具栏），点小框打勾才放进上面那条「用户自选工具栏」、再点拿掉，两边互不影响；自选可多选不限个数，那一行默认显示最左边六个、更多左右滑动。v2.3 四区左下角都是同一个「工具」，点开一堆工具、点收起回去（像素3D/3D不再有右边的「更多」、工具不再散在底下）；手机最下面全部两行压矮，上面一行四区都是工具（有默认选过去的，用户能在「工具」里从工具箱选过去/拿掉、最多6个并记住），下面一行工具/颜色/图层或当前工具+联动/撤销/重做/全屏，大屏同一套按钮一行，3D精度只留内容区左下角。四个区各有「清空并恢复默认」：两步确认，旧内容先整幅放进素材管理临时文件夹（期限从这一刻起算、默认7天，移走/收藏长久保留，存不上就不清），再另开空白一键清掉当前幅/场景全部内容（涂画全部图层底图笔迹、像素2D全部帧层、像素3D/3D同一场景方块平滑模型物体线条一起），按本机现在这块画布区重新定原始尺寸（涂画=画布区实际像素含像素密度、封顶2700×3300；像素2D短边每格约12 CSS像素取8的倍数16—96；3D短边每格约12.5取8的倍数32—64长宽高同数），本机视角/相机复位；新空白走普通 commit，自动保存、跨设备同步、撤销也能退回清空前，素材管理别的作品、工具颜色联动开关不动；空区照样能点，第一次使用先用它按本机初始化。v2.2 左下角坐标和大小之间用斜杠 / 分割、不用点号，那块背景完全透明只留文字、不遮画布（画布/3D底色都是浅的，文字深色两种模式都读得清）。v2.1 四个区左下角都是坐标在前、空间/画布大小在后（如 x:1,y:2,z:3/32×32×32），设置预览一样。v2.0 3D左下角改实际精度（模型顶点坐标存到0.001格，默认32格空间显示32000×32000×32000，扩充跟着变；像素3D仍是格数），像素2D/像素3D/3D左下角去掉「格」只留长宽高数字。v1.9多设备：在线设备列表+当前操控设备多选一（默认语音聊天与画板同开的那台），内容云端同一份各台同步、标签页和本机平移缩放视角各台自己的；四个区显示当前尺寸并可向外扩充，左下角小字显示操作坐标且字号可调，像素3D/3D可单选多选后换色、删除或整组移动，涂画可框选/套索抓取（也可口述让 Sunny 抓）并在导出旁导入图片。
-const APP_VERSION = "v4.6";
+// Version rule: current v4.8, +0.1 every update. v4.8 不再被新版拽走、新图也不再迟迟刷不出来。查清了三件事：一是 Muse 在聊天里写回新版（比如像素3D的兰博）后，画板会在操控设备上自动打开对应区——制作中连写几版就连拽几次，用户已经切去照片区/AI图看别的，也会被拽回像素3D；二是照片区、AI图这些区的标签页以前不记在本机，页面一重开（切去语音聊天再回来也算）就按共享的画布模式落地，常常落在像素3D，看着像自己跳过去的；三是同步轮询在页面失焦时会被浏览器暂停、切回来又不马上刷新，照片新版取图失败一次还会被记成「已看过」永不重试，所以照片区停在旧图、AI图长时间小问号。现在：新版写回只在用户正停在画布区、且没在落笔时才自动打开；用户已在照片/AI/视频/音频/素材等区，或新版是几分钟前写的、迟到才同步过来的，只在信息区提示已同步到哪个区，不拽人，内容照样同步过去点标签就能看。本机记住自己最后停的区，重开回到原处，不再默认落像素3D。同步轮询失焦也继续、切回来马上刷新；照片取新版失败会自动重试、慢到的旧图不会盖掉新图，更新中会明说「正在更新到最新照片」；AI图读失败也会自动重试，不再一直小问号。全部作品和数据原样保留。 v4.7 打开不再白板：以前第一次打开、或刚更新完，手机要先把整个画板程序下完跑起来，这段时间屏幕是纯白的，标签页一个都不出，看着像坏了。现在页面一到就先出标签栏和「小卓画板正在打开…」，画布随后跟上；等太久（比如网络慢、手机里还留着旧页面）会明说原因并给出「重新打开」按钮，不再一直白着。3D、照片区、音频区、实时视频、素材管理、帮助这几个大区也改成点开才加载，打开时先只跑涂画，首屏快得多；各区功能、内容、保存规矩一点没变。 v4.6 整幅画一次传进来，不再一个点一个点念。以前 Muse 在聊天里生成一幅 32×32 像素画，要把 1024 格颜色逐个写进写回数据，7K、16K 两次都超了输出限、传不过来，最后只能降到 16×16。问题不在云机收不下（整幅才几 KB，一个小文件），在传法：一格一格、一笔一笔点列、一个一个方块、网格一个一个数字。现在四个区都有整幅一次传的入口，服务端展开：像素2D 传调色板加每行一串字符（32×32 约 1KB）；涂画传紧凑形状，曲线一条 path 字符串、服务端采样，闭合形状能填色，还能加到原画某一层或只换那一层、其他图层底图不动；像素3D 传范围填充（一条就是一整片地板/一面墙，空心只留外壳）和按层字符图；3D 平滑模型传参数化零件（身体、头、嘴各一项），服务端展开成网格。保存规矩和以前一样：新版本、原作不动、留在原文件夹（全新的进临时文件夹）、各设备同步、当前操控设备自动打开对应区；像素3D/3D 联动照旧（开着标待同步、切过去另一边跟上，关着各改各的，自己搭的方块不被模型覆盖）。AI图本来就是一句话提示词、照片视频音频本来就是整个文件传，没有这个毛病，不用改。历史记录也修了：以前在涂画区点右下角「历史记录」，顶部涂画标签的反白就没了，界面里也没有返回的地方，回不到进入前的状态；现在四个画布区打开历史记录时原标签保持反白，左上角有明显的「‹ 返回涂画/像素2D/3D/像素3D」，点了回到进入前那个区的原状态，不换作品、不改内容。 v4.5 音色包：提取一次，以后直接选音色包念文字。以前音色存在那个声音里、没有单独的文件，跟着声音走，每次念文字都要选回原声、重新提取。现在音频区有「音色包 · 选取音色念文字」：在声音列表里选中一段本人或家人说话的声音（安静、几十秒最好），起个名字、勾上声音本人同意，点「提取选中声音的音色，制作音色包」。提取快不快？只要几秒，不用等好长时间：画板在手机上挑出最清楚的一段人声（最多 30 秒，太短太安静会明说做不出来）、清成合成工具要的格式、量出音高这些特征封进包里，不用训练模型；慢的是念文字那一步合成，云机第一次装合成工具可能要等好一会儿，装好以后再念就快得多。说实话：现在的音色合成工具都是靠一小段参考声认人的，纯特征数据只对某一个模型有用、换个工具就废了，所以包里封着那段处理过的参考声和量出的特征——但原声文件从此不用保留，删掉也能用，也不用每次从音频文件提取。音色包是一个文件，属于音频区：素材管理「音频区」文件夹下面加了一个「音色」子文件夹专门放音色，包直接做进那里、永久保存，不进临时文件夹挨 7 天期限；行上写着音色包，能像别的作品一样移动、复制、收藏、删除（进临时文件夹垃圾桶），落在临时文件夹时勾选后「一键放到相应的目录」就方便地转回音频区的音色子文件夹；也能整包下载成一个文件备份，以后再「导入音色包」导回来。选取音色：音色包列表多选一，点圆圈选一个（记住选择、各设备一样，从素材管理点开一个包也是选中它回音频区），输入文字点「用选中的音色包念这段字」就行，念好的是声音列表里新的一条、不会自动选中，音色包原样留着反复用。只做本人或家人的声音、必须声音本人同意，不得冒充真人、名人或拿去骗人；云机合成工具装不上或跑不动会如实写清试了什么、卡在哪一步，绝不拿通用语音变个调冒充这个音色，音色包还留着以后能再试。 v4.4 转文字有了自己的文字区域，就在处理模块下面。转出来的文字如果是一篇很长的文章，塞在声音列表里不好看、也把列表撑乱；现在点了「转文字」，「跟 Muse 说怎么处理」这个模块的正下方马上新出现一个「转出来的文字」区域，先写着正在转、转好了全文就显示在这里，转好后全文就放在这个区域里，标着是哪个文件、多少字，文章再长也在区域的框里上下拖着看，下面的功能不被顶走，声音列表里一条还是一行文件、干干净净。文字跟着被转的那个文件走：选回这个文件，文字区域还在；选别的文件，就显示那个文件自己的文字（没转过就没有这个区域）；再转一次，转的时候下面先留着上次转的。聊天里跟 Muse 说转文字也一样放这里。原文件照旧不动。 v4.3 声音列表收成固定高度的小框，说明收进小问号，修改出来的新项不自动选中。文件可能会非常多，以前列表能占大半屏、把下面的功能顶到看不见；现在声音列表是一个固定高度的小区域（不管几个文件都这么高），在框里上下拖就能显示下面或者上面的内容，下面功能的位置不再被顶走；每一项也收紧成两行（名字一行、是什么/时长/格式/时间/来历一行），试听和删除还在右边。每项前面是一个多选一的圆形选项：点一下中间就有一个小点，就选择了这一项，好多个文件里只能选一个，下面全部功能都对选中的这一项操作。对选择的项做了修改——自己剪切、拼接、混音、音量变速、降噪，还是让 Muse 处理、去背景音、变调、转码——列表里就多出一个修改的项，但是新多出来那个还没有选中，只是多了一个项，选中的还是原来那个；想听新的或接着改新的，点它前面的圆圈选中它进行其他操作，这都是由用户控制的，画板不再替用户改选中。生成音效/音乐、找免费可商用也一样不抢选中；只有自己录音或上传一个新文件进来时才选中刚进来的这个。原始数据照旧绝不覆盖。界面也收紧了：声音播放下面的说明比较占空间，现在每块功能标题旁边有一个小问号图标，默认说明不显示，点一下才显示那些说明、再点收起（游戏音效/音乐、方案对比、人声分离·变调·音色、用这个音色念文字、自己编辑、下载到本地，还有最下面的音频区说明都是这样）；卡片和按钮的空隙也压小、波形压矮，功能和说明都好用，功能一个没少。 v4.2 音频区最上面有了声音列表，原始声音永远不被覆盖。以前自己剪切、降噪、变速这些手动编辑是直接改当前这段的：重新对这段声音做一次处理，之前的就被覆盖了，原始数据就没了；Muse 处理的和生成的虽然各存一份，却只在最下面一行行小按钮里，看不清哪条是哪条。现在音频区重新排版，最上面就是管理音频文件的「声音列表」，录音和上传音频也在这条上：一条文件一条文件，原始录音、上传原文件、每一次处理后的、新生成的音效和音乐、找来的免费可商用都各是一条，每条写清它是什么、时长、格式和时间，处理后的还写着由哪个文件处理、做了什么，配合选中的声音生成的也写着配合的是哪个；每条能直接试听，也能单独删除（进临时文件夹这个垃圾桶，期限内能找回，其他条不动）。列表里是多选一：好多个文件在里面，但只能选一个（圆点单选，不是多选勾选），选中的那条框起来、写着「选中的」。下面全部功能都对选出的这个文件操作——波形播放、让 Muse 按一句话处理、转文字、给视频配音、人声分离、变调、用这个音色念文字、自己剪切拼接混音音量变速淡入淡出均衡降噪、生成音效音乐时配合的声音、下载到本地，全是选中的这个。原始数据留着：录音和上传进来就是原始文件，之后不管自己编辑还是 Muse 处理（转码也算），处理好的都另存成列表里新的一条并标明来历，绝不覆盖原文件；新生成的音效、音乐和找来的也都各自一条保留下来。用户可能要拿同一段原始声音试各种处理、生成音效、生成音乐：处理得不满意，选回原始文件换种处理再来，以前每一次的效果也都还在列表里能选回来听、接着改。自己编辑或 Muse 处理好会自动选中新条马上能听（Muse 处理期间你已经选了别的文件就不抢）；生成音效音乐时选中不被抢走，还是原来那个文件，所以换方案再生成仍然配合同一段声音，合要求的再在列表或「方案对比」里选中它。设置里的「配合录制的声音」改成「配合选中的声音」：以前按最近一段录音配，现在按列表里选中的那个文件配，选哪个就是哪个。保留期限还是原来的规矩：新文件先在临时文件夹（默认 7 天，处理后的跟着原文件所在文件夹走），想永久留就在素材管理里移到「音频区」默认文件夹、自建文件夹或收藏。以前已经有的音频也都进列表，按它们原来的记录标出是原始的、处理后的还是生成的。 v4.1 生成音乐和音效可以选方案，还能几个方案一起生成来对比，界面还是原来那样简洁。以前点「生成音乐」只有一种做法，效果不满意也只能再点一次碰运气。现在「找免费可商用」按钮右边那个空位置加了一个小设置图标，选项全放在设置里面，主界面不堆东西：点开最上面是「配合录制的声音」，默认勾上、也可以把勾去掉——勾着时，生成音效、生成音乐、找免费可商用这三个选择都跟录制的声音配合着用，按最近一段录音的时长、音量和内容来配（音乐盖得住录音、音量压在录音下面不抢人声，音效长短音量配得上，找免费的也按录音的气氛挑），录音本身一点不动，没有录音就按描述单独做；下面是「音乐生成方式」六个可多选：旋律合成（主旋律加和弦、低音、轻鼓，普通关卡背景音乐）、8-bit 芯片音（方波和噪声鼓，老游戏机那种复古声）、钢琴式（钢琴式合成音色加分解和弦，抒情干净）、环境氛围（长音垫底慢慢变，没有强节拍）、电子节奏（合成贝斯、鼓机节拍、快速琶音，推进感强）、管弦式编排（弦乐式长音加铜管式主旋律，气势大）；再下面是「音效生成方式」五个可多选：写实合成（模拟金属、木头、水、风）、8-bit 复古、卡通夸张、界面提示音、电影感。勾几个就按同一描述独立生成几段、互不覆盖（每组至少留一个，默认音乐旋律合成、音效写实合成），选择会记住、各设备一样；都是 Muse 在云机上用不同音色和做法真正合成的，不是真人演奏或真实录音、也不是换个标题交差，音乐没写时长默认约 30 秒、能循环。生成好的排在下面的「方案对比」里：同一描述的各个方案在一起，每段写清方案名和时长（配合录音做的也标出来）、都有播放键逐段试听（播一段时其他自动停），还没好的写着正在生成，没做出来的写清原因；看哪个合要求，点「打开这段」就打开成当前音频去编辑或下载。生成后描述还留着不清空：效果不满意，点设置图标换几个方案再生成就行，不用重打描述，之前的几段也不会被覆盖，后补的方案按同一描述排进同一组对比。想长留挑中的那段，照旧在素材管理里移到「音频区」默认文件夹、自建文件夹或收藏。 v4.0 音频区的「让 Sunny 马上生成」改成「让 Muse 生成」：这个画板可能换成其他人在用，每个人的助手名字不一样，所以音频区里看得见的文字——生成按钮、去找免费可商用的、跟 Muse 说怎么处理、正在处理这些提示——都统一写 Muse，不写某个人的助手名字。只是文字，生成、找免费可商用、云机处理这些功能一点没变。 v3.9 素材管理勾选作品就能复制、移动、删除，文件夹也能整个操作，还有返回上一层。以前勾选后操作栏埋在列表最下面、看不见，也没有复制；现在只要勾选了作品，屏幕最下面就固定出一条操作栏——复制、移动、删除、清空选择在第一排，批量下载、加标签、收藏这些在下面。停在「全部」、进到任何一个文件夹（默认文件夹、自建文件夹、子文件夹、临时文件夹）、未分类和搜索结果里都一样有这些操作。点复制或移动，先选目的地文件夹（临时文件夹、九个默认文件夹、自建文件夹和子文件夹、未分类都能选）。复制的是一份独立副本，内容、图片/视频/音频文件、标签、收藏、撤销历史都跟着，改副本不动原件；复制到自己所在的文件夹会起「副本」名。目的地里面如果已经有一样名称的文件，不会自己盖掉：逐个弹窗，写清文件名，问你是否替换这一个——「替换这一个」或「不替换，跳过这一个」；有好多个重名时，弹窗里还有一个勾选项「后面遇到重名的也这样处理」，勾上后面就不再一个个问，不勾就一个个问，弹窗上也写着这是第几个。移动和复制一个规矩。被替换掉的旧文件不是销毁，放进临时文件夹，默认 7 天内还能找回；取消整个复制/移动就什么都没动。电脑上把作品拖进文件夹也走同一条重名询问。删除直接删，不弹窗：勾选了点删除马上删进临时文件夹这个垃圾桶（收藏的和已经在垃圾桶里的照旧跳过并告诉你），期限内能找回；临时文件夹里「永久删除选中的」因为找不回，仍先写清数量再确认。文件夹点「操作」可以连同子文件夹和里面的全部内容整个复制、移动或删除：复制到和移动到都要先指定目标文件夹（最外层或别的文件夹，不能放进它自己或它的子文件夹）；目标文件夹下面如果有相同名称的子文件夹，就把里面的内容合并进去（同名子文件夹也一路合并，没有的子文件夹照样过去），合并过程中文件有重名，一样逐个弹窗问是否替换、一样有「后面遇到重名的也这样处理」的勾选项，被替换的旧文件进临时文件夹，移动时没替换的还留在原文件夹里；「删除整个文件夹（连里面的内容）」直接删，内容进临时文件夹、期限内能逐个找回，只删文件夹、作品移到上一级的旧按钮还在。临时文件夹和九个默认文件夹是系统自带的，可以整个复制，不能移动或删除。进到文件夹后路径最前面有「‹ 返回上一层」，点一下回到上一层文件夹，最外层就回到全部；路径上的每一级照样能直接点。 v3.8 素材管理最下面的作品改成一行一个：「全部」下面确实是所有作品，包括临时文件夹、九个默认文件夹、自建文件夹和未分类里的，以前是大缩略图网格，作品多了要拖很久；现在一进来就是一行一个——勾选框、能分辨是谁的小图、名字、类型/大小/时间/标签、在哪个文件夹和还剩几天自动删除，右边下载（已删除的是找回）和管理，标题写清「含各文件夹」。进到某个文件夹、搜索结果也都是一行一个；想看大图点「网格」还在。排序补了按名称（文件名，中文按拼音、数字按数值）和按类型（标签顺序分组、同类型按名称），类型筛选保留——先筛再排；搜索、多选、移动、拖拽都没变。 v3.7 新建文件夹弹窗里的确认按钮改成「创建」：点「新建文件夹」（或「新建子文件夹」）弹出的界面里，填好名字后点的那个按钮以前写「建好」，现在明着写「创建」。只是按钮文字，建文件夹、同时建角色/物品/怪物/场景子文件夹、默认永久保存这些功能一点没变。 v3.6 「管理临时文件夹中的内容」改成一行一个：以前是大缩略图卡片，一页显示不了多少个；这里是来挑选内容的，不用仔细欣赏图，现在每个内容占一整行——勾选框、一个能分辨是谁的小图、名字、类型/大小/时间/标签和还剩几天自动删除，点哪一行就勾选哪一个，同一页能看多得多的内容。上面说明也收短、「一键放到相应的目录」和「永久删除选中的」并排，给列表让地方。搜索、全选、一键按区放到相应目录、永久删除选中的确认都和以前一样，其他地方的网格/列表没动。 v3.5 「管理」按钮改成「管理临时文件夹中的内容」，操作收清爽了。素材管理最上面那个按钮以前只有「管理」两个字，现在明着写「管理临时文件夹中的内容」（手机上和「清空临时文件夹中的内容」并排各占一半，不挤出屏幕）。点开只看临时文件夹，勾选内容后点「一键放到相应的目录」，每份就按自己的区分别放进涂画、像素2D、3D、像素3D、AI图、照片区、视频区、音频区、实时视频区相应的目录（默认文件夹，永久保存、不自动删除；3D 场景按现在显示的是平滑 3D 还是像素3D，已删除的放出去就是找回，没勾选的不动）；不要的仍可以「永久删除选中的」，同样先写清数量、大小、收藏和不能删的再确认。这个按钮里面不再选自建文件夹：放进相应目录后点「完成」回到全部，进一步进到这些目录里面对内容做操作，这时候选中内容点「移动」（或单个内容「管理」里点「移动到文件夹」），再移到用户自己建的文件夹。 v3.4 素材管理可以一键清空临时文件夹。以前只有到期后「现在清理」和垃圾桶里单个作品的「彻底删除」，没有类似清空垃圾桶的操作；现在素材管理最上面「临时文件夹 · 7 天自动删除」按钮旁边就有「清空临时文件夹中的内容」。点一下先看清会永久删除多少个、约释放多少空间，其中已经点过删除的和还没点删除的临时内容各多少个，里面有收藏也会明着写出来；确认了才真删，文件和撤销记录一起销毁、找不回，取消什么都不动。临时文件夹里也放着新建和正在打开的内容，所以正在打开、正在使用或处理中的会留下，被保留作品或其撤销记录引用的原图也留下，确认框会写清各留多少个，这样不会把当前画布清掉，也不会让项目作品缺图；等它们不再使用后，再清空就能删。其他文件夹和未分类不动，确认后刚进来的新内容也不会被这次删掉。清空按钮右边还有「管理」：点一下弹出临时文件夹管理界面，只看临时文件夹，勾选内容后可以选择性永久删除（同样先写清数量、大小、收藏和不能删的，再确认，没勾选的不动），也可以转移到其他文件夹或未分类（已删除的转出去就是找回，按新文件夹期限走）；单个临时内容在自己的「管理」里也能转移。素材管理原来的「新建项目」改显示为「新建文件夹」，避免歧义，建文件夹和子文件夹的功能不变。素材管理还有九个和内容标签区一一对应的默认文件夹：涂画、像素2D、3D、像素3D、AI图、照片区、视频区、音频区、实时视频区，按标签顺序排在临时文件夹后面，永久保存、不自动删除，名字不改、不能删，可以建子文件夹。新建和删掉的内容仍先按原规矩进临时文件夹，已有作品不会自己乱搬；在清空按钮右边的「管理」里勾选后点「转移到对应默认文件夹」，每份就按自己现在的区一键分别归位（3D 场景按现在显示的是平滑 3D 还是像素3D），已删除的转出去就是找回；也可以自己选默认文件夹、自建文件夹或未分类。 v3.3 AI图历史和联动都不用弹窗，旧内容自动进临时文件夹：每条 AI 历史都是生成的内容和当时的提示词放在一起（风格、尺寸、时间也跟着），同一提示词抽出的不同图各是一条。点一条历史直接换：换之前当前正在编辑的提示词、风格、尺寸和图片先自动放进临时文件夹成一条「覆盖前留下的」AI 历史（还没生成过的修改也留得住，本来原样在临时文件夹不重复存），再把当前大图、提示词、风格和尺寸换成点选的那条，默认 7 天内能选回来；再生成、清空之前也先自动留住当前内容。AI图和涂画单向联动开关（AI图区，默认关着）：因为 AI图有提示词、笔画变不回提示词，只从 AI图把内容导到涂画区，涂画永不反过来改 AI图/提示词/历史；AI区开关那里可选图层（默认底图、最底下，也可选当前涂画已有图层；只换选中的那个图层，其他图层包括底图都保留不动，描摹半透明），开着时当前图、新生成的和点选历史的那张导到所选层，改设置时当前图也按新层直接联动，手动「放到画板继续画/半透明描摹」走同一条路。联动不需要确认，并解决冲突：只换选中的那个图层，其他图层包括底图都保留不动；选中图层原来有内容，只把那一层旧内容单独放进临时文件夹，不把整幅涂画扔进临时文件夹，原作品点撤销也能退回。这样能在底图之上再放 AI图。涂画联动在照片区和 AI图之间二选一，两个开关默认都关着，打开一个、原来开着的另一个自动切成关闭，两个开关旁边和拨动消息里都说明。联动开关不放在涂画区（涂画底栏原来那个照片小开关去掉），只放在 AI区和照片区，涂画信息区只写当前联动状态。照片新拍/上传/打开/实时帧/Muse 后台新版/手动描摹也一样直接联动，只换选中层、那一层旧内容单独进临时文件夹；改已在所选层里的同一张，那一层跟着变、笔画不动。照片区开关那里同样可选图层（默认底图、最底下，已有层只换选中的那个图层、其他图层包括底图都保留不动，开着时改设置当前照片也直接联动）；照片区去掉重复的涂画标注/加文字，点「去涂画区编辑当前照片」在涂画区画线、形状、文字、橡皮，笔画留在涂画图层不写回原图，照片区只留裁剪、旋转、翻转、马赛克、局部模糊、调色和撤销。v3.2 照片和涂画联动有了看得见的开关（照片区一整行、涂画底栏小开关，同一个开关，默认关着，状态写明开还是关）：关着时拍照、上传、打开别的照片、改照片都不会动涂画——以前底图层直接指着照片、照片原地改了涂画会跟着变（页面缓存着，常常重开才看得见），现在改照片之前服务端先把垫着这张的涂画换成冻结副本。开着时当前照片垫到涂画笔画下面，新拍/上传/打开的、实时帧进照片区的、Muse 改好的新版自动联动过去，改已经在涂画里的这张底图跟着变、笔画不动。每次新照片联动过去或点「涂画描摹」之前，涂画原来的整幅先放进素材管理临时文件夹（标题带「联动前」，期限从这一刻起算默认 7 天），绝不直接覆盖丢失；期限内去临时文件夹点开就能选回来继续画，提到其他文件夹或收藏长留。涂画满 12 层又没有联动层时不联动、不改原内容，明着告诉用户。v3.1 顶部标签把像素3D和3D的位置交换：涂画、像素2D、3D、像素3D——真实的在前，像素的紧跟在后面，两组一个规矩；素材管理的类型筛选同序。只是位置，两个区的内容、联动和操作一点没变。v3.0 照片上那个「上下拖」把手去掉（不是缩小了事）：它挡住了照片很大一块，框选裁剪右边看不见也框不过去。上下拖界面改双指点住照片拖（第二根手指落下作废单指在拖的框/笔迹/待落文字，等确认的裁剪框不动），单根手指不拖界面、留给裁剪框选和标注；照片左右小小空白（边框+页边空条）正中央各一个 18px 小拖动把手（箭头+防滑纹），与照片零重叠、不覆盖内容区，单指拖哪个都滚界面。照片上不浮任何东西，工具提示改成照片上面单独一条带「取消/退出」键；点工具键自己回到照片（加文字没写字先留在下面）。v2.9 照片裁剪有了确认键：以前裁剪是松手直接生效、根本没有确认按钮，框选完找不到确认。现在点「裁剪」界面自己回到照片，照片上出提示；在照片上按住拖出要保留的框，松手不裁，框留着、框外压暗，屏幕下方固定出现「取消」和「确认裁剪」（写着框的尺寸，不用拖界面去找），点了确认才真裁并自动保存，取消照片没动，不满意直接重新拖一个框，裁错了撤销能回来；马赛克/模糊还是松手生效。v2.8 临时文件夹就是垃圾桶：所有区点删除整份内容（照片、录音/音频、实时帧，素材管理里的涂画/像素/3D/AI图/视频等任何作品）都不是马上销毁，整份原样放进素材管理临时文件夹、标上已删除、从自己那个区消失，期限从点删除那一刻起算（默认7天，设置改过按实际天数）；拍了一张不合适删掉、后面拍的还不如第一张，就去临时文件夹点开找回（卡片上有「找回」，点图是找回并打开，提到其他文件夹或收藏也算找回），七天没找回没提走每日清理才真删，收藏过的点删除也一样，还垫在底图层里的原图先不自动删；垃圾桶里也能明着彻底删除，到期清理是真删不再进一遍垃圾桶。画布里橡皮/删选区图层方块靠撤销，实时帧滚动100张和视频新版覆盖旧版是自动轮换、不进垃圾桶。照片区右边加拖拽把手：照片占满内容区时点住写着「上下拖」的小把手向上拖，下面的信息提示词和功能跟着手指拉出来，向下拖回来、点一下往下看一截；照片区最下面的说明也写清把手和删除进临时文件夹七天找回。v2.7 照片区顺序重排：有照片时照片在内容最上面（拍照/上传/打开版本后界面自己拉回最上面，不用往上拖；照片本身先不做点住拖拽，点住边框上下拖拉界面），没照片上面什么都不显示、不占空白；照片下面先是拍摄信息（手机拍摄、日期、尺寸、原图/手机摄像头）和删除键（有照片才显示），接着是针对这张照片的提示词框（「跟 Muse 说怎么改」+「让 Muse 按这句改」），用户打字自动存、Muse 在聊天里用 setPhotoPrompt 放内容或改那句，同一份文字两边都能看能改，正在打的字不被顶掉；功能在提示词下面，说明文字移到所有功能最下面。v2.6 AI图清空与抽卡历史：「清空提示词」同时收起当前效果图（提示词和当前图一起同步清空，风格尺寸不动，生成过的图不删）；同一提示词可反复「再生成一张」，服务端每次新建独立图片、绝不覆盖前面的，重复生成时要求换构图/视角/细节；生成过的图全部在下方按缩略图网格显示（手机3列、大屏更多列），点缩略图就选中喜欢的那张成当前大图，提示词风格尺寸一起回来，对比保留。v2.5 初始化确认改成弹出对话框：不管从上面那条「用户自选工具栏」、工具箱点「初始化」，还是尺寸行下点「清空并恢复默认」，都在当前界面上弹出对话框，写清旧内容去向和按本机算出的新尺寸，下面两个选项「取消」/「确认清空并恢复默认」；不再跳回左下角「工具」界面再滚过去：手机上工具抽屉自动让开、对话框直接弹在画布上，取消什么都不动、直接回画布，不用再点收起，四个区都一样，存旧失败的原因也写在对话框里可以重试；初始化功能本身（旧内容先放临时文件夹、一键清空、按本机画布区定尺寸）不变。v2.4 工具箱里使用和打勾分开：每个工具/功能左边是名字、右边是独立小框，点名字直接用（工具马上选中，手机抽屉收起回画布；初始化直接打开并滚到清空并恢复默认确认，不用先选进工具栏），点小框打勾才放进上面那条「用户自选工具栏」、再点拿掉，两边互不影响；自选可多选不限个数，那一行默认显示最左边六个、更多左右滑动。v2.3 四区左下角都是同一个「工具」，点开一堆工具、点收起回去（像素3D/3D不再有右边的「更多」、工具不再散在底下）；手机最下面全部两行压矮，上面一行四区都是工具（有默认选过去的，用户能在「工具」里从工具箱选过去/拿掉、最多6个并记住），下面一行工具/颜色/图层或当前工具+联动/撤销/重做/全屏，大屏同一套按钮一行，3D精度只留内容区左下角。四个区各有「清空并恢复默认」：两步确认，旧内容先整幅放进素材管理临时文件夹（期限从这一刻起算、默认7天，移走/收藏长久保留，存不上就不清），再另开空白一键清掉当前幅/场景全部内容（涂画全部图层底图笔迹、像素2D全部帧层、像素3D/3D同一场景方块平滑模型物体线条一起），按本机现在这块画布区重新定原始尺寸（涂画=画布区实际像素含像素密度、封顶2700×3300；像素2D短边每格约12 CSS像素取8的倍数16—96；3D短边每格约12.5取8的倍数32—64长宽高同数），本机视角/相机复位；新空白走普通 commit，自动保存、跨设备同步、撤销也能退回清空前，素材管理别的作品、工具颜色联动开关不动；空区照样能点，第一次使用先用它按本机初始化。v2.2 左下角坐标和大小之间用斜杠 / 分割、不用点号，那块背景完全透明只留文字、不遮画布（画布/3D底色都是浅的，文字深色两种模式都读得清）。v2.1 四个区左下角都是坐标在前、空间/画布大小在后（如 x:1,y:2,z:3/32×32×32），设置预览一样。v2.0 3D左下角改实际精度（模型顶点坐标存到0.001格，默认32格空间显示32000×32000×32000，扩充跟着变；像素3D仍是格数），像素2D/像素3D/3D左下角去掉「格」只留长宽高数字。v1.9多设备：在线设备列表+当前操控设备多选一（默认语音聊天与画板同开的那台），内容云端同一份各台同步、标签页和本机平移缩放视角各台自己的；四个区显示当前尺寸并可向外扩充，左下角小字显示操作坐标且字号可调，像素3D/3D可单选多选后换色、删除或整组移动，涂画可框选/套索抓取（也可口述让 Sunny 抓）并在导出旁导入图片。
+const APP_VERSION = "v4.8";
 const APP_UPDATED = "2026-12-19";
 
 function todayLabel() {
@@ -509,6 +526,75 @@ function slimPts(pts: Pt[]): Pt[] {
   return out;
 }
 
+/** Sync queries must keep polling while the voice-chat overlay or the
+ *  chat view has the board unfocused, and refresh the moment the user
+ *  comes back. The SDK defaults (30s stale, no focus refetch) plus
+ *  TanStack pausing interval refetches on blur are why a photo/AI
+ *  write-back could sit unseen for minutes (v4.8). */
+const SYNC_QUERY = {
+  staleTime: 0,
+  refetchOnWindowFocus: true,
+  refetchIntervalInBackground: true,
+} as const;
+
+/** This screen's own last area, kept on the device: reopening the board
+ *  (or coming back from a voice chat, which remounts the page) returns
+ *  to where this screen left off instead of landing on the shared
+ *  canvas mode — which read as "it keeps switching to 像素3D by itself"
+ *  whenever the last canvas mode was three (v4.8). */
+const LAST_AREA_KEY = "tu-hua-ban-last-area";
+const RESTORABLE_SHEETS = ["ai", "photo", "video", "audio", "live", "gallery", "settings", "help"] as const;
+type RestorableSheet = (typeof RESTORABLE_SHEETS)[number];
+function readLastArea(): { mode: Mode | null; sheet: RestorableSheet | null } {
+  try {
+    const raw = JSON.parse(localStorage.getItem(LAST_AREA_KEY) ?? "null") as { mode?: unknown; sheet?: unknown } | null;
+    return {
+      mode: raw?.mode === "sketch" || raw?.mode === "pixel" || raw?.mode === "three" ? raw.mode : null,
+      sheet: RESTORABLE_SHEETS.includes(raw?.sheet as RestorableSheet) ? (raw?.sheet as RestorableSheet) : null,
+    };
+  } catch {
+    return { mode: null, sheet: null };
+  }
+}
+
+/** Sunny versions this screen has already seen, kept across remounts so
+ *  a version written minutes ago can never be treated as just-made and
+ *  yank the user to its area again (v4.8). */
+const SEEN_SUNNY_KEY = "tu-hua-ban-seen-sunny";
+function readSeenSunny(): Set<number> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(SEEN_SUNNY_KEY) ?? "[]") as unknown;
+    return new Set(Array.isArray(raw) ? raw.filter((v): v is number => typeof v === "number") : []);
+  } catch {
+    return new Set();
+  }
+}
+function writeSeenSunny(seen: Set<number>) {
+  try {
+    localStorage.setItem(SEEN_SUNNY_KEY, JSON.stringify([...seen].slice(-300)));
+  } catch { /* private mode: the in-memory set still guards this session */ }
+}
+
+/** An AI picture that retries itself: one failed blob fetch used to
+ *  leave the browser's broken-image "?" up for good, because every poll
+ *  returned the same URL and React never re-set the src (v4.8). */
+function AiRetryImage({ src, alt, className, lazy }: { src: string; alt: string; className?: string; lazy?: boolean }) {
+  const [retry, setRetry] = useState(0);
+  useEffect(() => { setRetry(0); }, [src]);
+  const shown = retry === 0 ? src : `${src}${src.includes("?") ? "&" : "?"}retry=${retry}`;
+  return (
+    <img
+      src={shown}
+      alt={alt}
+      loading={lazy ? "lazy" : undefined}
+      className={className}
+      onError={() => {
+        if (retry < 8) setTimeout(() => setRetry((r) => r + 1), 1200 * (retry + 1));
+      }}
+    />
+  );
+}
+
 export function App() {
   const queryClient = useQueryClient();
   const [mode, setModeState] = useState<Mode>("sketch");
@@ -739,6 +825,9 @@ export function App() {
   // instead of overwriting it with defaults.
   const viewsSettledRef = useRef(false);
   const seenSunnyRef = useRef<Set<number> | null>(null);
+  // When the user last tapped a tab themselves. A Sunny version that
+  // lands after that must not drag them away from where they chose to be.
+  const lastManualTabAtRef = useRef(0);
   // Undo history lives on the server now; these only track the sync of it.
   // Not ready until the board restore has said what each mode opened with,
   // so an empty first render can never overwrite a saved stack.
@@ -797,6 +886,7 @@ export function App() {
   const drawings = useQuery({
     queryKey: ["drawings"],
     queryFn: () => api.listDrawings({}),
+    ...SYNC_QUERY,
     refetchInterval: (q) =>
       q.state.data?.drawings.some((d) => d.video?.status === "pending") ? 2000 : 5000,
   });
@@ -806,10 +896,10 @@ export function App() {
     staleTime: Infinity,
     refetchOnWindowFocus: false,
   });
-  const ai = useQuery({ queryKey: ["ai"], queryFn: () => api.getAiState({}), refetchInterval: 5000 });
-  const videoState = useQuery({ queryKey: ["video"], queryFn: () => api.getVideoState({}), refetchInterval: 4000 });
-  const photoState = useQuery({ queryKey: ["photo"], queryFn: () => api.getPhotoState({}), refetchInterval: 4000 });
-  const audioState = useQuery({ queryKey: ["audio"], queryFn: () => api.getAudioState({}), refetchInterval: 4000 });
+  const ai = useQuery({ queryKey: ["ai"], queryFn: () => api.getAiState({}), ...SYNC_QUERY, refetchInterval: 5000 });
+  const videoState = useQuery({ queryKey: ["video"], queryFn: () => api.getVideoState({}), ...SYNC_QUERY, refetchInterval: 4000 });
+  const photoState = useQuery({ queryKey: ["photo"], queryFn: () => api.getPhotoState({}), ...SYNC_QUERY, refetchInterval: 4000 });
+  const audioState = useQuery({ queryKey: ["audio"], queryFn: () => api.getAudioState({}), ...SYNC_QUERY, refetchInterval: 4000 });
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ["drawings"] });
   const enqueue = <T,>(task: () => Promise<T>): Promise<T> => {
     const run = syncChain.current.then(task, task);
@@ -1127,7 +1217,11 @@ export function App() {
         setSaveStates((s) => ({ ...s, [m]: { state: "saved" as const, at: drawing.updated_at } }));
       } else historyReadyRef.current[m] = true;
     });
-    setMode(data.active_mode);
+    // This screen returns to its own last area (照片区/AI图 included);
+    // the shared active_mode is only the fallback for a first open.
+    const lastArea = readLastArea();
+    setMode(lastArea.mode ?? data.active_mode);
+    if (lastArea.sheet) setSheet(lastArea.sheet);
     setRetentionDays(data.retention_days);
     setPhotoLink(data.photo_link);
     setAiLink(data.ai_link);
@@ -1979,24 +2073,48 @@ export function App() {
   });
 
   // A version Sunny writes back from chat lands straight on the control
-  // device. Every other screen gets the same content by sync, in the area
-  // it belongs to, without being carried off the tab it is on.
+  // device — but only while the user is actually waiting on a canvas.
+  // Every other screen gets the same content by sync, in the area it
+  // belongs to, without being carried off the tab it is on. And this
+  // screen is not carried off either when the user has deliberately
+  // moved to another area (照片区/AI图/…), tapped a tab after the
+  // version was written, is mid-stroke, or the version is minutes old
+  // and only just synced over: then it is a notice, not a yank — the
+  // content is already synced into its area either way. That yank,
+  // repeated for every version of a work in progress, is what read as
+  // "老是自动切换到像素3D区" (v4.8).
   useEffect(() => {
     if (!drawings.data) return;
     const rows = drawings.data.drawings.filter((d) => !d.trashed_at && d.origin === "sunny" && ["sketch", "pixel", "three"].includes(d.mode));
     if (!seenSunnyRef.current) {
-      seenSunnyRef.current = new Set(rows.map((d) => d.id));
+      // First list after an open/remount: everything already on the
+      // board is history, not news — the restore already shows it.
+      seenSunnyRef.current = readSeenSunny();
+      rows.forEach((d) => seenSunnyRef.current?.add(d.id));
+      writeSeenSunny(seenSunnyRef.current);
       return;
     }
     const fresh = rows.filter((d) => !seenSunnyRef.current?.has(d.id));
     if (!fresh.length) return;
     if (!deviceState) return; // the first heartbeat says who is being controlled
     rows.forEach((d) => seenSunnyRef.current?.add(d.id));
+    if (seenSunnyRef.current) writeSeenSunny(seenSunnyRef.current);
     const found = fresh[0];
     if (!found) return;
     if (deviceState.control.device_id !== thisDeviceId) {
       const who = deviceState.devices.find((d) => d.id === deviceState.control.device_id);
       setNotice(`Sunny 改好了，内容已经同步过来${who ? `（当前操控的是${who.name}，这台不跳过去）` : ""}`);
+      return;
+    }
+    const areaLabel = found.mode === "sketch" ? "涂画" : found.mode === "pixel" ? "像素2D" : "像素3D/3D";
+    const writtenAt = new Date(found.created_at).getTime();
+    const userMovedOn =
+      sheetRef.current != null
+      || pointerDownRef.current > 0
+      || (lastManualTabAtRef.current > 0 && Date.now() - lastManualTabAtRef.current < 3 * 60_000)
+      || Date.now() - writtenAt > 5 * 60_000;
+    if (userMovedOn && (modeRef.current !== found.mode || sheetRef.current != null)) {
+      setNotice(`Sunny 改好了「${found.title}」，已经同步到${areaLabel}区，点上面的标签就能看`);
       return;
     }
     // Sync may have brought the content already; then landing it is just
@@ -2179,6 +2297,16 @@ export function App() {
     if (boardLoaded) void heartbeatRef.current();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, sheet]);
+  // This screen's own last area, for the next open/remount (v4.8).
+  useEffect(() => {
+    if (!boardLoaded) return;
+    try {
+      localStorage.setItem(LAST_AREA_KEY, JSON.stringify({
+        mode,
+        sheet: sheet && RESTORABLE_SHEETS.includes(sheet as RestorableSheet) ? sheet : null,
+      }));
+    } catch { /* private mode: reopening falls back to the shared mode */ }
+  }, [boardLoaded, mode, sheet]);
   useEffect(() => {
     const down = () => { pointerDownRef.current += 1; lastInteractionRef.current = Date.now(); };
     const up = () => { pointerDownRef.current = Math.max(0, pointerDownRef.current - 1); lastInteractionRef.current = Date.now(); };
@@ -2970,6 +3098,7 @@ export function App() {
     }
     setImportBusy(true);
     try {
+      const { decodeImageFile, encodeImageCanvas } = await import("./PhotoBoard");
       const canvas = await decodeImageFile(file);
       const enc = encodeImageCanvas(canvas);
       const format = (ext.toUpperCase() || file.type.split("/")[1]?.toUpperCase() || "图片");
@@ -4048,6 +4177,7 @@ export function App() {
           {!boardLoaded ? (
             <p className="text-sm font-semibold text-[var(--dim)]">正在拿回你的草稿…</p>
           ) : mode === "three" ? (
+            <Suspense fallback={zoneLoading}>
             <ThreeBoard
               doc={three}
               tool={threeTool}
@@ -4071,6 +4201,7 @@ export function App() {
               onNotice={setNotice}
               onCoordinate={(at) => setCoordinate({ mode: "three", ...at })}
             />
+            </Suspense>
           ) : (
             <canvas
               key={mode}
@@ -4713,7 +4844,7 @@ export function App() {
     <div className="h-full overflow-y-auto pb-safe">
       <div className="mx-auto max-w-3xl">
         {ai.data?.current?.imageUrl && (
-          <img src={ai.data.current.imageUrl} alt={ai.data.current.prompt} className="block h-auto w-full bg-white" />
+          <AiRetryImage key={ai.data.current.id} src={ai.data.current.imageUrl} alt={ai.data.current.prompt} className="block h-auto w-full bg-white" />
         )}
         <div className="px-3 pb-3 pt-1.5">
           <div className="rounded-2xl bg-[var(--surface)] p-3">
@@ -4839,7 +4970,7 @@ export function App() {
                 ] as [string, AiImage | undefined][]).map(([label, image]) => (
                   <figure key={label}>
                     {image?.imageUrl && (
-                      <img src={image.imageUrl} alt={`${label}：${image.prompt}`} className="aspect-square w-full rounded-lg bg-white object-cover" />
+                      <AiRetryImage src={image.imageUrl} alt={`${label}：${image.prompt}`} className="aspect-square w-full rounded-lg bg-white object-cover" />
                     )}
                     <figcaption className="mt-1 text-xs text-[var(--dim)]">
                       <span className="font-bold text-[var(--text)]">{label}</span> {image?.prompt}
@@ -4874,7 +5005,7 @@ export function App() {
                         className="relative block w-full overflow-hidden rounded-lg disabled:cursor-default"
                       >
                         {image.imageUrl ? (
-                          <img src={image.imageUrl} alt="" loading="lazy" className="block aspect-square w-full bg-white object-cover" />
+                          <AiRetryImage src={image.imageUrl} alt="" lazy className="block aspect-square w-full bg-white object-cover" />
                         ) : (
                           <span className="flex aspect-square w-full items-center justify-center bg-white px-1 text-center text-[11px] font-semibold text-[#5b6b80]">{image.saved_current ? "覆盖前提示词" : "图片读不到"}</span>
                         )}
@@ -5128,6 +5259,7 @@ export function App() {
         })();
   };
   const galleryPanel = (
+    <Suspense fallback={zoneLoading}>
     <AssetManager
       drawings={drawings.data?.drawings ?? []}
       loading={drawings.isPending}
@@ -5148,6 +5280,7 @@ export function App() {
       beforeChange={() => enqueue(flushAllAutosaves)}
       openTempNonce={openTempNonce}
     />
+    </Suspense>
   );
   // 看大图 / 播放 is a panel under the tab bar too, never a full-screen
   // sub-page: closing it lands back in the area it was opened from.
@@ -5191,6 +5324,7 @@ export function App() {
       <HistoryPanel drawings={drawings.data?.drawings ?? []} storage={storage.data} onOpen={openAsset} onGoAssets={() => setSheet("gallery")} fromLabel={historyFrom?.label ?? resetArea} onBack={returnFromHistory} />
     )
     : sheet === "photo" ? (
+      <Suspense fallback={zoneLoading}>
       <PhotoBoard
         onTrace={(id) => void tracePhoto(id)}
         onEditInSketch={(id) => void tracePhoto(id, true)}
@@ -5205,11 +5339,14 @@ export function App() {
         onPhotoLinkResult={(link) => { handlePhotoLinkResult(link); }}
         onOpenTemp={() => { setOpenTempNonce((n) => n + 1); setSheet("gallery"); }}
       />
+      </Suspense>
     )
-    : sheet === "help" ? <HelpPanel version={APP_VERSION} />
-    : sheet === "audio" ? <AudioBoard />
+    : sheet === "help" ? <Suspense fallback={zoneLoading}><HelpPanel version={APP_VERSION} /></Suspense>
+    : sheet === "audio" ? <Suspense fallback={zoneLoading}><AudioBoard /></Suspense>
     : sheet === "live" ? (
+      <Suspense fallback={zoneLoading}>
       <LiveVideo onCapturing={setLiveCapturing} onGoPhoto={() => setSheet("photo")} onGoVideo={() => setSheet("video")} onPhotoLinkResult={(link) => { handlePhotoLinkResult(link); }} />
+      </Suspense>
     )
     : null);
 
@@ -5258,7 +5395,7 @@ export function App() {
                   : !areaPanel && active;
                 return (
                 <button key={id} type="button" role="tab" aria-selected={selected}
-                  onClick={() => { setViewer(null); setSheet(null); open(); }}
+                  onClick={() => { lastManualTabAtRef.current = Date.now(); setViewer(null); setSheet(null); open(); }}
                   className={`${isLarge ? "h-10 flex-1 px-3 text-sm" : "h-9 px-3.5 text-[13px]"} shrink-0 whitespace-nowrap rounded-lg font-bold ${selected ? "bg-[#1b2537] text-white dark:bg-[#eef2f8] dark:text-[#1b2537]" : "text-[var(--dim)]"}`}>
                   {label}
                 </button>
@@ -5269,7 +5406,7 @@ export function App() {
                 ["live", "实时视频"], ["gallery", "素材管理"], ["settings", "设置"], ["help", "帮助"],
               ] as ["ai" | "photo" | "video" | "audio" | "live" | "gallery" | "settings" | "help", string][]).map(([a, label]) => (
                 <button key={a} type="button" role="tab" aria-selected={sheet === a} aria-label={label}
-                  onClick={() => { setViewer(null); if (a === "video") openVideo(); else setSheet(a); }}
+                  onClick={() => { lastManualTabAtRef.current = Date.now(); setViewer(null); if (a === "video") openVideo(); else setSheet(a); }}
                   className={`${isLarge ? "h-10 flex-1 px-3 text-sm" : "h-9 px-3.5 text-[13px]"} shrink-0 whitespace-nowrap rounded-lg font-bold ${sheet === a ? "bg-[var(--accent)] text-[var(--on-accent)]" : "text-[var(--dim)]"}`}>
                   {label}
                 </button>
@@ -5348,7 +5485,7 @@ export function App() {
                   <p className="text-xs leading-5 text-[var(--dim)]">这个提示词已经生成过 {sameAiCount} 张，再生成不会覆盖前面的。</p>
                 )}
                 {ai.data?.current?.imageUrl && (
-                  <img src={ai.data.current.imageUrl} alt={ai.data.current.prompt} className="w-full rounded-xl bg-white" />
+                  <AiRetryImage key={ai.data.current.id} src={ai.data.current.imageUrl} alt={ai.data.current.prompt} className="w-full rounded-xl bg-white" />
                 )}
                 <button type="button" className="h-10 w-full rounded-lg bg-[var(--bg)] text-sm font-bold" onClick={() => setSheet("ai")}>
                   风格、结果和历史缩略图

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
@@ -8,11 +8,93 @@
          lives outside the space's routes and fails auth. -->
     <link rel="icon" href="data:," />
     <title>小卓画板</title>
+    <!-- 打开中界面: the board bundle is large (every zone in one file), so on
+         a phone's first open after an update the script can take a while to
+         arrive and run. This shell is plain HTML/CSS in the page itself, so
+         the tab bar and a 正在打开 note are on screen immediately instead of
+         a blank white page; main.tsx clears it the moment React mounts. If
+         the script never arrives (stale cached page pointing at a replaced
+         bundle, dropped connection), the watchdog below says so and offers
+         a reload instead of leaving a white board forever. -->
+    <style>
+      html, body { margin: 0; padding: 0; background: #e8edf3; }
+      .boot-shell {
+        min-height: 100dvh; box-sizing: border-box;
+        padding: calc(env(safe-area-inset-top, 0px) + 10px) 10px 24px;
+        font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+        color: #1b2537;
+      }
+      .boot-tabs {
+        display: flex; flex-wrap: nowrap; gap: 6px; overflow: hidden;
+        padding-bottom: 10px;
+      }
+      .boot-tabs span {
+        flex: 0 0 auto; padding: 7px 13px; border-radius: 999px;
+        background: #ffffff; color: #5b6b80; font-size: 14px; font-weight: 700;
+        box-shadow: 0 1px 4px rgba(27, 37, 55, 0.12);
+      }
+      .boot-tabs span:first-child { background: #e4572e; color: #ffffff; }
+      .boot-center {
+        display: flex; flex-direction: column; align-items: center; gap: 12px;
+        padding-top: 18dvh; text-align: center;
+      }
+      .boot-spinner {
+        width: 34px; height: 34px; border-radius: 50%;
+        border: 4px solid #ccd6e2; border-top-color: #e4572e;
+        animation: boot-spin 0.9s linear infinite;
+      }
+      @keyframes boot-spin { to { transform: rotate(360deg); } }
+      @media (prefers-reduced-motion: reduce) { .boot-spinner { animation: none; } }
+      .boot-title { margin: 0; font-size: 17px; font-weight: 800; }
+      .boot-note { margin: 0; max-width: 300px; font-size: 13px; line-height: 1.6; color: #5b6b80; }
+      .boot-reload {
+        display: none; margin-top: 6px; padding: 10px 22px; border: 0;
+        border-radius: 999px; background: #e4572e; color: #ffffff;
+        font-size: 15px; font-weight: 800; cursor: pointer;
+      }
+      @media (prefers-color-scheme: dark) {
+        html, body { background: #121926; }
+        .boot-shell { color: #eef2f8; }
+        .boot-tabs span { background: #1b2537; color: #9fb0c4; box-shadow: none; }
+        .boot-tabs span:first-child { background: #f06a3d; color: #ffffff; }
+        .boot-spinner { border-color: #33445c; border-top-color: #f06a3d; }
+        .boot-note { color: #9fb0c4; }
+        .boot-reload { background: #f06a3d; }
+      }
+    </style>
     <script src="./src/main.tsx" type="module"></script>
   </head>
   <body>
-    <div
-      data-generated-space-root=""
-    ></div>
+    <div data-generated-space-root="">
+      <div class="boot-shell" role="status" aria-label="小卓画板正在打开">
+        <div class="boot-tabs" aria-hidden="true">
+          <span>涂画</span><span>像素2D</span><span>3D</span><span>像素3D</span><span>AI图</span><span>照片区</span><span>视频区</span><span>音频区</span><span>实时视频</span><span>素材管理</span><span>设置</span><span>帮助</span>
+        </div>
+        <div class="boot-center">
+          <div class="boot-spinner" aria-hidden="true"></div>
+          <p class="boot-title" id="boot-title">小卓画板正在打开…</p>
+          <p class="boot-note" id="boot-note">第一次打开、或刚更新完，会慢一点。标签已经出来了，画布马上到，不用反复刷新。</p>
+          <button class="boot-reload" id="boot-reload" type="button">重新打开</button>
+        </div>
+      </div>
+    </div>
+    <script>
+      // Watchdog: if React has not replaced the boot shell after 15s, the
+      // bundle did not arrive or did not run. Say so and offer one reload
+      // (which also drops a stale cached page) instead of a silent white
+      // board. Once the app mounts this shell is gone and nothing fires.
+      setTimeout(function () {
+        var title = document.getElementById("boot-title");
+        if (!title) return;
+        title.textContent = "打开得太久了";
+        var note = document.getElementById("boot-note");
+        if (note) note.textContent = "可能是网络慢，或者手机里还留着更新前的旧页面。点下面重新打开一次；还不行就把小卓画板关掉再进。你的画都存在云端，不会丢。";
+        var btn = document.getElementById("boot-reload");
+        if (btn) {
+          btn.style.display = "block";
+          btn.addEventListener("click", function () { window.location.reload(); });
+        }
+      }, 15000);
+    </script>
   </body>
 </html>
